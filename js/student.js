@@ -108,7 +108,8 @@
     if (ph === 'lobby') return 'lobby';
     if (ph === 'awards') return 'awards';
     if (ph === 'sideB') return 'quiz';
-    if (ph === 'revival') return inRevival() ? (G.revival.mode === 'manual' ? 'revManual' : (G.revival.done ? 'wait' : 'quiz')) : (prison ? 'prison' : 'wait');
+    if (ph === 'revival') return inRevival() ? (G.revival.mode === 'magic' ? 'revMagic' : (G.revival.done ? 'wait' : 'quiz')) : (prison ? 'prison' : 'wait');
+    if (prison && ph === 'sideA' && G.sideA && G.sideA.state === 'play' && !saDone()) return 'sideA'; // 감옥에서도 모둠 1등이면 부활
     if (prison) return ph === 'mm3' ? 'mm3' : 'prison';
     if (ph === 'mm1') return 'quiz';
     return ph; // sideA, mm2, mm3, final
@@ -123,9 +124,9 @@
     if (sc === 'mm3') parts.push(JSON.stringify(G.mm3), JSON.stringify(vote), JSON.stringify(mm3Mine()), JSON.stringify(teamSub()));
     if (sc === 'final') parts.push(JSON.stringify(G.final), JSON.stringify(fbet), JSON.stringify((A.final_bet || {})[me]));
     if (sc === 'awards' || sc === 'lobby' || sc === 'wait') parts.push(JSON.stringify(P));
-    if (sc === 'revManual') parts.push(JSON.stringify(G.revival));
+    if (sc === 'revMagic') parts.push(JSON.stringify(G.revival), JSON.stringify(rmState()), rmUI.sel, rmUI.msg);
     if (sc === 'login') parts.push(Object.keys(P).join());
-    if (sc === 'sideA') parts.push(JSON.stringify(G.sideA));
+    if (sc === 'sideA') parts.push(JSON.stringify(G.sideA), JSON.stringify(saState()), saUI.msg);
     return parts.join('|');
   }
 
@@ -196,15 +197,108 @@
       ${mine ? `<p class="green-t">✔ 제출됨: ${esc(q.choices[mine.c])}${betUI ? ' / 베팅 ' + mine.bet : ''} (마감 전까지 바꿀 수 있어요)</p>` : ''}</div>`;
   };
 
+  // ----- 쌓기나무 세기 (사이드 A) -----
+  const saUI = { msg: '' };
+  const saLSKey = () => `sq_sa_${(G.sideA || {}).seed}_${me}`;
+  function saState() {
+    const z = G.sideA || {}; if (!z.seed) return null;
+    try { return JSON.parse(localStorage.getItem(saLSKey())) || { i: 0, score: 0, marks: [] }; } catch (e) { return { i: 0, score: 0, marks: [] }; }
+  }
+  const saDone = () => { const s = saState(); return !!(s && s.i >= SQ.mg.CUBE_COUNT); };
   V.sideA = () => {
-    const done = (G.sideA && G.sideA.done) || {};
+    const z = G.sideA || {}; const done = z.done || {};
     const t = meP().team;
-    return `<div class="card col"><h2>🧊 쌓기나무 데스매치</h2>
-      <p>모둠 친구들과 <b>큐브 세기 대결방</b>을 만들어 겨루세요. 모둠 1등은 <b class="gold-t">+${R.sideAReward}피스</b>!</p>
-      <ol style="line-height:1.8;padding-left:20px;margin:0"><li>아래 버튼으로 큐브 세기를 열어요.</li><li>모둠 대표 한 명이 [대결]에서 방을 만들고 친구들을 초대해요.</li><li>끝나면 1등을 선생님께 알려요.</li></ol>
-      <a href="${SQ.LINKS.cubes}" target="_blank"><button class="gold" style="width:100%">큐브 세기 열기 ↗</button></a>
-      ${done[t] ? `<p class="green-t">우리 모둠 1등: ${esc((P[done[t]] || {}).name)}</p>` : ''}</div>`;
+    const head = `<h2 style="margin:0">🧊 쌓기나무 세기</h2>`;
+    const won = done[t] ? `<p class="green-t">🏆 우리 모둠 1등: ${esc((P[done[t]] || {}).name)}</p>` : '';
+    if (!z.seed || z.state === 'ready') return `<div class="card col">${head}<p>쌓기나무가 모두 몇 개인지 세는 게임이에요. 보이지 않는 아래쪽 쌓기나무도 세야 해요!</p>
+      <p>모둠에서 <b>많이 맞히고 빨리 푼 사람</b>이 모둠 1등 → <b class="gold-t">+${R.sideAReward}피스</b>${isPrison() ? ' (감옥에서는 부활)' : ''}</p><p class="dim">선생님이 시작하면 문제가 나와요.</p>${won}</div>`;
+    const s = saState(); const pz = SQ.mg.cubePuzzles(z.seed);
+    const marks = `<div class="row" style="gap:6px;justify-content:center">${pz.map((_, i) => `<span class="badge ${s.marks[i] === 1 ? 'green' : s.marks[i] === 0 ? 'red' : ''}">${i + 1}</span>`).join('')}</div>`;
+    if (s.i >= pz.length || z.state === 'end') {
+      const ans = z.state === 'end' ? `<div class="card" style="background:var(--panel2)"><b>정답</b><div class="row" style="gap:10px;flex-wrap:wrap;margin-top:6px">${pz.map((p, i) => `<span>${i + 1}번: <b>${p.total}개</b></span>`).join('')}</div></div>` : '';
+      return `<div class="card col">${head}${marks}<p style="font-size:1.3rem;text-align:center">${s.i >= pz.length ? '끝! ' : '마감! '}<b class="gold-t">${s.score} / ${pz.length}</b> 맞혔어요</p>${z.state === 'end' ? '' : '<p class="dim" style="text-align:center">결과는 선생님 화면에서!</p>'}${ans}${won}</div>`;
+    }
+    const p = pz[s.i];
+    return `<div class="card col">${head}${marks}
+      <p style="text-align:center;margin:4px 0"><b>${s.i + 1}번</b> · 쌓기나무는 모두 몇 개일까요?</p>
+      ${SQ.mg.cubeSVG(p.grid, 320)}
+      <div class="row"><input id="saAns" data-keep inputmode="numeric" maxlength="3" placeholder="개수" style="flex:1;text-align:center;font-size:1.5rem"><button class="primary" data-act="saSubmit">제출</button></div>
+      ${saUI.msg}<p class="dim" style="margin:0">한 번 낸 답은 고칠 수 없어요. 빈 칸 아래에는 쌓기나무가 없어요.</p></div>`;
   };
+  function saSubmit() {
+    const z = G.sideA || {}; if (z.state !== 'play') return;
+    const el = $('#saAns'); const v = Number(el && el.value);
+    if (!el || el.value.trim() === '' || !Number.isFinite(v)) return toast('개수를 숫자로 입력하세요.', 'red');
+    const s = saState(); const pz = SQ.mg.cubePuzzles(z.seed); if (s.i >= pz.length) return;
+    const ok = v === pz[s.i].total;
+    s.marks[s.i] = ok ? 1 : 0; s.score += ok ? 1 : 0; s.i++;
+    localStorage.setItem(saLSKey(), JSON.stringify(s));
+    S.set(`answers/sa${z.seed}/${me}`, { score: s.score, done: s.i, t: now() - (z.startAt || now()) });
+    saUI.msg = ok ? '<p class="green-t" style="margin:0">⭕ 정답!</p>' : '<p class="red-t" style="margin:0">❌ 아쉬워요!</p>';
+    (ok ? SQ.sfx.gain : SQ.sfx.loss)();
+    el.value = '';
+    render();
+  }
+
+  // ----- 마방진 (패자부활전) -----
+  const rmUI = { sel: -1, msg: '' };
+  const rmLSKey = () => `sq_rm_${((G.revival || {}).ms || {}).seed}_${me}`;
+  function rmState() {
+    const ms = (G.revival || {}).ms; if (!ms) return null;
+    let s = null; try { s = JSON.parse(localStorage.getItem(rmLSKey())); } catch (e) { s = null; }
+    if (!s) { const pz = SQ.mg.magicPuzzles(ms.seed); s = { i: 0, cells: pz[0].given.map((r) => r.slice()) }; }
+    return s;
+  }
+  function rmSave(s) { localStorage.setItem(rmLSKey(), JSON.stringify(s)); }
+  V.revMagic = () => {
+    const z = G.revival || {}; const ms = z.ms;
+    const head = `<h2 style="margin:0">🔥 패자부활전 · 마방진</h2>`;
+    const win = (z.winners || []).includes(me) ? `<p class="green-t" style="font-size:1.3rem">🏆 통과! ${isPrison() ? '' : '+' + R.revivalReward}</p>` : '';
+    if (!ms) return `<div class="card col">${head}<p>빈칸에 수를 넣어 <b>가로·세로·대각선</b> 세 수의 합이 모두 같게 만드세요. 3문제를 많이, 빨리 푼 ${R.revivalWinners}명이 승리!</p><p class="dim">선생님이 시작하면 문제가 나와요.</p>${win}</div>`;
+    const pz = SQ.mg.magicPuzzles(ms.seed); const s = rmState();
+    const prog = `<div class="row" style="gap:6px;justify-content:center">${pz.map((_, i) => `<span class="badge ${i < s.i ? 'green' : ''}">${i + 1}</span>`).join('')}</div>`;
+    if (s.i >= pz.length) return `<div class="card col">${head}${prog}<p style="font-size:1.3rem;text-align:center" class="gold-t">3문제 모두 완성! 🎉</p><p class="dim" style="text-align:center">결과는 선생님 화면에서!</p>${win}</div>`;
+    if (ms.state === 'end' || z.done) return `<div class="card col">${head}${prog}<p style="text-align:center">마감! ${s.i}문제 완성</p>${win}</div>`;
+    const p = pz[s.i]; const m = s.cells;
+    const used = new Set(m.flat().filter(Boolean));
+    const sum = (a) => a.every(Boolean) ? a.reduce((x, y) => x + y, 0) : '';
+    const sc = (v) => `<div style="display:flex;align-items:center;justify-content:center;color:${v === '' ? 'var(--dim)' : v === p.target ? 'var(--green, #4ade80)' : 'var(--red2)'};font-weight:700">${v === '' ? '·' : v}</div>`;
+    let grid = '';
+    for (let r = 0; r < 3; r++) {
+      for (let c = 0; c < 3; c++) {
+        const k = r * 3 + c; const giv = p.given[r][c];
+        grid += `<button style="height:72px;font-size:2rem;font-weight:800;${giv ? 'background:var(--panel2);color:var(--gold);opacity:1;cursor:default' : ''}${rmUI.sel === k ? ';outline:3px solid var(--gold)' : ''}" ${giv ? 'disabled' : `data-act="rmCell" data-arg="${k}"`}>${m[r][c] || ''}</button>`;
+      }
+      grid += sc(sum(m[r]));
+    }
+    for (let c = 0; c < 3; c++) grid += sc(sum(m.map((row) => row[c])));
+    grid += sc(sum([m[0][0], m[1][1], m[2][2]]));
+    const pad = p.nums.map((n) => `<button style="font-size:1.4rem;padding:10px 0" data-act="rmNum" data-arg="${n}" class="${used.has(n) ? 'ghost' : ''}">${n}</button>`).join('');
+    return `<div class="card col">${head}${prog}
+      <p style="text-align:center;margin:4px 0"><b>${s.i + 1}번</b> · ${p.nums[0]}~${p.nums[p.nums.length - 1]}을 한 번씩 · 합 <b class="gold-t">${p.target}</b></p>
+      <div style="display:grid;grid-template-columns:repeat(3,1fr) 44px;gap:6px;max-width:330px;margin:0 auto;width:100%">${grid}</div>
+      <p class="dim" style="margin:0;text-align:center;font-size:.85rem">오른쪽·아래 숫자는 줄의 합 (마지막은 대각선)</p>
+      <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:6px">${pad}<button data-act="rmNum" data-arg="0" style="font-size:1.3rem" title="지우기">⌫</button></div>
+      ${rmUI.msg}${win}</div>`;
+  };
+  function rmPut(n) {
+    const ms = (G.revival || {}).ms; if (!ms || ms.state !== 'play' || rmUI.sel < 0) return;
+    const pz = SQ.mg.magicPuzzles(ms.seed); const s = rmState(); const p = pz[s.i]; if (!p) return;
+    const r = Math.floor(rmUI.sel / 3), c = rmUI.sel % 3; if (p.given[r][c]) return;
+    if (n) for (let y = 0; y < 3; y++) for (let x = 0; x < 3; x++) if (s.cells[y][x] === n && !p.given[y][x]) s.cells[y][x] = 0; // 이미 쓴 수는 옮김
+    s.cells[r][c] = n; rmUI.msg = '';
+    // 다음 빈칸으로 자동 이동
+    if (n) { const next = s.cells.flat().findIndex((v, k) => !v && k > rmUI.sel); rmUI.sel = next >= 0 ? next : s.cells.flat().findIndex((v) => !v); }
+    if (s.cells.flat().every(Boolean)) {
+      if (SQ.mg.magicOK(s.cells, p)) {
+        s.i++; rmUI.sel = -1;
+        if (pz[s.i]) s.cells = pz[s.i].given.map((row) => row.slice());
+        S.set(`answers/rm${ms.seed}/${me}`, { solved: s.i, t: now() - (ms.startAt || now()) });
+        rmUI.msg = '<p class="green-t" style="margin:0;text-align:center">⭕ 완성!</p>'; SQ.sfx.gain();
+      } else { rmUI.msg = '<p class="red-t" style="margin:0;text-align:center">합이 모두 같지 않아요. 다시 바꿔 보세요!</p>'; }
+    }
+    rmSave(s); render();
+  }
 
   V.mm2 = () => {
     const z = G.mm2 || {}; const c = DEAL[me];
@@ -260,10 +354,6 @@
     return topic + `<div class="card"><h3>결과</h3>${entries.map((e) => `<div class="headline ${w.includes(e.lb) ? 'win' : ''}" style="margin-bottom:8px"><span class="lb">${e.lb} · ${e.team}모둠 · ${(z.tally || {})[e.lb] || 0}표</span><div class="t">${esc(e.title)}</div><div class="s">${esc(e.sub)}</div></div>`).join('')}</div>`;
   };
 
-  V.revManual = () => `<div class="card col"><h2>🔥 패자부활전</h2><p><b class="gold-t">신의 시험</b>(3×3 마방진)을 완성하고, 완성 화면을 선생님께 바로 보여 주세요! 선착순 ${R.revivalWinners}명.</p>
-    <a href="${SQ.LINKS.godsTest}" target="_blank"><button class="gold" style="width:100%">신의 시험 열기 ↗</button></a>
-    ${(G.revival.winners || []).includes(me) ? '<p class="green-t" style="font-size:1.3rem">🏆 통과!</p>' : ''}</div>`;
-
   V.final = () => {
     const z = G.final || {}; const nm = (id) => (P[id] || {}).name || '?';
     const vs = `<div class="row" style="justify-content:center;font-size:1.5rem;font-weight:900"><span>${esc(nm(z.a))}</span><span class="red-t">VS</span><span>${esc(nm(z.b))}</span></div>`;
@@ -277,7 +367,9 @@
         <button class="primary" data-act="submitFinal" ${!fbet.pick ? 'disabled' : ''}>${mine ? '다시 제출' : '예측 제출'}</button>
         ${mine ? `<p class="green-t">✔ ${esc(nm(z[mine.pick]))}에게 ${mine.n}개</p>` : ''}</div>`;
     }
-    return `<div class="card col" style="text-align:center"><h2>⚔ 결승</h2>${vs}
+    const board = z.wall ? (() => { const w = { ...z.wall, walls: z.wall.walls || {}, pieces: z.wall.pieces || [] }; const s = w.phase === 'over' ? w.score : SQ.mg.wallScore(w);
+      return `<div class="row" style="justify-content:space-around;font-size:1.1rem"><span><span style="color:#ff4d6d">●</span> ${esc(nm(z.a))} <b>${s.a}</b>칸</span><span><span style="color:#f3c969">●</span> ${esc(nm(z.b))} <b>${s.b}</b>칸</span></div>${SQ.mg.wallSVG(w, { px: 360 })}`; })() : '';
+    return `<div class="card col" style="text-align:center"><h2>⚔ 결승</h2>${vs}${board}
       ${mine ? `<p>내 예측: <b>${esc(nm(z[mine.pick]))}</b> · ${mine.n}개</p>` : ''}
       ${z.state === 'done' ? `<p class="gold-t" style="font-size:1.6rem">👑 ${esc(nm(z.winner))} 우승!</p>` : '<p class="dim">선생님 화면을 보세요.</p>'}</div>`;
   };
@@ -380,7 +472,7 @@
   })();
   V.prison = () => {
     const ph = G.phase;
-    const extra = ph === 'sideA' ? `<div class="card"><b>🧊 사이드매치 진행 중</b><p class="dim" style="margin:4px 0 0">큐브 세기 모둠전에서 1등을 해도 부활할 수 있어요. <a class="gold-t" href="${SQ.LINKS.cubes}" target="_blank">큐브 세기 열기 ↗</a></p></div>` : '';
+    const extra = ph === 'sideA' ? `<div class="card"><b>🧊 사이드매치 진행 중</b><p class="dim" style="margin:4px 0 0">쌓기나무 세기에서 모둠 1등을 해도 부활할 수 있어요. 선생님이 게임을 시작하면 자동으로 문제가 나와요.</p></div>` : '';
     return `<div class="card prison-box col" id="pz"></div>${extra}`;
   };
 
@@ -431,6 +523,9 @@
     rescue: () => { const to = $('#trTo').value; if (!confirm(`피스 ${R.rescueCost}개를 내고 ${P[to].name}을(를) 구원할까요?`)) return; S.push('inbox', { pid: me, type: 'rescue', to, t: now() }); },
     acceptOffer: () => { if (!G.offer || !confirm(`데블의 제안: "${G.offer.text}"\n피스 ${G.offer.cost}개를 내고 수락할까요?`)) return; S.push('inbox', { pid: me, type: 'offer', id: G.offer.id, t: now() }); },
     pzSubmit: () => prison.submit(),
+    saSubmit: () => saSubmit(),
+    rmCell: (k) => { rmUI.sel = Number(k); render(); },
+    rmNum: (n) => rmPut(Number(n)),
   };
   document.addEventListener('click', (e) => {
     const el = e.target.closest('[data-act]'); if (!el || el.disabled) return;

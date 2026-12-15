@@ -26,16 +26,11 @@
     { id: 'sideB', name: '사이드매치 B · 세계 서바이벌', short: '사이드 B', time: '0:50' },
     { id: 'mm3', name: '메인매치 3 · 헤드라인 전쟁', short: '메인 3', time: '1:00' },
     { id: 'revival', name: '패자부활전', short: '부활전', time: '1:25' },
-    { id: 'final', name: '결승 · 벽바둑', short: '결승', time: '1:35' },
+    { id: 'final', name: '결승 · 울타리 땅따먹기', short: '결승', time: '1:35' },
     { id: 'awards', name: '시상', short: '시상', time: '1:52' },
   ];
   SQ.phaseName = (id) => (SQ.PHASES.find((p) => p.id === id) || { name: id }).name;
 
-  SQ.LINKS = {
-    cubes: 'https://quoridorgame.com/ko/count-the-cubes',
-    godsTest: 'https://quoridorgame.com/ko/gods-test',
-    wallGo: 'https://quoridorgame.com/ko/wall-go',
-  };
 
   SQ.esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   SQ.norm = (s) => String(s ?? '').replace(/\s+/g, '').toLowerCase();

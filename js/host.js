@@ -304,7 +304,7 @@
     if (id === 'revival' && (!G.quiz || G.quiz.key !== 'revival')) patch.quiz = setupQuiz('revival');
     if (id === 'mm2' && !G.mm2) patch.mm2 = { state: 'ready', teams: [] };
     if (id === 'mm3' && !G.mm3) patch.mm3 = { round: 0, hi: 0, state: 'ready' };
-    if (id === 'sideA' && !G.sideA) patch.sideA = { done: {} };
+    if (id === 'sideA' && !G.sideA) patch.sideA = { done: {}, state: 'ready' };
     if (id === 'final' && !G.final) {
       const top = SQ.ranked(P).filter((p) => p.status !== 'prison');
       patch.final = { a: top[0] && top[0].id, b: top[1] && top[1].id, state: 'ready' };
@@ -326,12 +326,37 @@
   ACT.hideCtl = () => document.body.classList.add('hide-controls');
 
   // ----- 사이드 A -----
+  function payTeamWinner(team, pid) {
+    if (!pid || (G.sideA.done || {})[team]) return;
+    changes([isPrison(pid) ? { pid, kind: 'revive', reason: '쌓기나무 데스매치 모둠 1등' } : { pid, delta: R.sideAReward, reason: '쌓기나무 데스매치 모둠 1등' }]);
+    G.sideA = { ...G.sideA, done: { ...(G.sideA.done || {}), [team]: pid } };
+    toast(`🧊 ${team}모둠 1등: ${nm(pid)}`, 'green'); SQ.sfx.gain();
+  }
   ACT.sideAWin = (team) => {
     const sel = document.getElementById('sa_' + team); if (!sel || !sel.value) return;
-    const pid = sel.value;
-    changes([isPrison(pid) ? { pid, kind: 'revive', reason: '쌓기나무 데스매치 모둠 1등' } : { pid, delta: R.sideAReward, reason: '쌓기나무 데스매치 모둠 1등' }]);
-    setGame({ sideA: { ...G.sideA, done: { ...(G.sideA.done || {}), [team]: pid } } });
-    toast(`🧊 ${team}모둠 1등: ${nm(pid)}`, 'green'); SQ.sfx.gain();
+    payTeamWinner(team, sel.value);
+    setGame({ sideA: G.sideA });
+  };
+  // 쌓기나무 세기: 많이 맞힌 순 → 같으면 빨리 끝낸 순
+  const saKey = () => 'sa' + ((G.sideA && G.sideA.seed) || 0);
+  function saRank(memberIds) {
+    const res = A[saKey()] || {};
+    return memberIds.map((id) => ({ id, ...(res[id] || { score: 0, done: 0, t: 1e12 }) }))
+      .sort((x, y) => y.score - x.score || x.t - y.t);
+  }
+  ACT.sideAStart = () => {
+    if (G.sideA && G.sideA.state === 'play' && !confirm('새 문제로 다시 시작할까요? 지금까지 기록은 사라집니다.')) return;
+    setGame({ sideA: { ...G.sideA, state: 'play', seed: 1 + Math.floor(Math.random() * 1e9), startAt: now() }, timerEnd: now() + 4 * 60 * 1000 });
+    overlay('쌓기나무 세기', '디벗을 보세요! 많이 맞히고 빨리 푸는 사람이 모둠 1등', 2500, 'gold-t');
+  };
+  ACT.sideAEnd = () => { if (G.sideA.state === 'play') { setGame({ sideA: { ...G.sideA, state: 'end' }, timerEnd: 0 }); SQ.sfx.reveal(); } };
+  ACT.sideAAuto = () => {
+    const T = teams();
+    for (const t of Object.keys(T).sort()) {
+      const top = saRank(T[t])[0];
+      if (top && top.score > 0) payTeamWinner(t, top.id);
+    }
+    setGame({ sideA: G.sideA });
   };
 
   // ----- 메인 2 : 침묵의 연합 -----
@@ -438,7 +463,27 @@
   ACT.mm3Next = () => setGame({ mm3: { round: (G.mm3.round || 0) + 1, hi: ((G.mm3.hi || 0) + 1) % Q().headlines.length, state: 'ready' } });
 
   // ----- 부활전 -----
-  ACT.revMode = (mode) => setGame({ revival: { ...G.revival, mode, winners: [] } });
+  ACT.revMode = (mode) => { if (!G.revival.done) setGame({ revival: { ...G.revival, mode, winners: [], ms: null } }); };
+  // 마방진: 많이 푼 순 → 같으면 빨리 푼 순
+  const rmKey = () => 'rm' + (((G.revival || {}).ms || {}).seed || 0);
+  function rmRank() {
+    const res = A[rmKey()] || {};
+    return ((G.revival || {}).part || []).map((id) => ({ id, ...(res[id] || { solved: 0, t: 1e12 }) }))
+      .sort((x, y) => y.solved - x.solved || x.t - y.t);
+  }
+  ACT.revMagicStart = () => {
+    const z = G.revival;
+    if (z.ms && !confirm('새 문제로 다시 시작할까요? 지금까지 기록은 사라집니다.')) return;
+    setGame({ revival: { ...z, ms: { seed: 1 + Math.floor(Math.random() * 1e9), startAt: now(), state: 'play' } }, timerEnd: now() + 5 * 60 * 1000 });
+    overlay('마방진', '가로·세로·대각선의 합이 모두 같게! 디벗을 보세요', 2500, 'gold-t');
+  };
+  ACT.revMagicEnd = () => { const z = G.revival; if (z.ms && z.ms.state === 'play') setGame({ revival: { ...z, ms: { ...z.ms, state: 'end' } }, timerEnd: 0 }); };
+  ACT.revMagicSettle = () => {
+    const z = G.revival; if (z.done) return;
+    const w = rmRank().filter((r) => r.solved > 0).slice(0, R.revivalWinners).map((r) => r.id);
+    if (z.ms && z.ms.state === 'play') G.revival = { ...z, ms: { ...z.ms, state: 'end' } };
+    payRevival(w);
+  };
   ACT.revPick = (pid) => {
     const w = (G.revival.winners || []).slice();
     const i = w.indexOf(pid);
@@ -458,7 +503,73 @@
     setGame({ final: { ...G.final, a, b } });
   };
   ACT.finalBet = () => { setGame({ final: { ...G.final, state: 'bet' }, timerEnd: now() + 60 * 1000 }); SQ.sfx.open(); };
-  ACT.finalPlay = () => { setGame({ final: { ...G.final, state: 'play' }, timerEnd: 0 }); overlay('결승전', `${nm(G.final.a)} VS ${nm(G.final.b)}`, 3000, 'gold-t'); };
+  ACT.finalPlay = () => {
+    wallUI = { sel: null, dest: null }; wallHist = [];
+    setGame({ final: { ...G.final, state: 'play', wall: SQ.mg.wallNew() }, timerEnd: 0 });
+    overlay('결승전', `${nm(G.final.a)} VS ${nm(G.final.b)}`, 3000, 'gold-t');
+  };
+  // ----- 울타리 땅따먹기 (TV에서 두 사람이 번갈아 조작) -----
+  let wallUI = { sel: null, dest: null };
+  let wallHist = [];
+  const wallSt = () => { const w = (G.final || {}).wall; if (!w) return null; return { ...w, walls: w.walls || {}, pieces: w.pieces || [] }; };
+  function wallCommit(n) {
+    wallHist.push(wallSt());
+    wallUI = { sel: null, dest: null };
+    setGame({ final: { ...G.final, wall: n } });
+    SQ.sfx.tick();
+    if (n.phase === 'over') {
+      const s = n.score; const w = s.a === s.b ? '' : s.a > s.b ? G.final.a : G.final.b;
+      overlay(w ? `${nm(w)} 승리!` : '동점!', `${nm(G.final.a)} ${s.a}칸 : ${s.b}칸 ${nm(G.final.b)}`, 4000, 'gold-t');
+      SQ.sfx.win();
+    }
+  }
+  ACT.wallCell = (arg) => {
+    const st = wallSt(); if (!st || G.final.state !== 'play' || st.phase === 'over') return;
+    const [r, c] = arg.split(',').map(Number);
+    if (st.phase === 'place') { const n = SQ.mg.wallPlace(st, r, c); if (n) wallCommit(n); return; }
+    const pi = st.pieces.findIndex((p) => p.r === r && p.c === c);
+    if (pi >= 0 && st.pieces[pi].o === st.turn) {
+      if (wallUI.sel === pi) { // 고른 말을 한 번 더 누르면 제자리(0칸), 또 누르면 취소
+        const stay = SQ.mg.wallReach(st, pi).some(([y, x]) => y === r && x === c);
+        wallUI.dest = wallUI.dest || !stay ? null : [r, c]; return renderStage();
+      }
+      if (!SQ.mg.wallReach(st, pi).length) return toast('이 말은 움직일 수 없어요.', 'red');
+      wallUI = { sel: pi, dest: null }; return renderStage();
+    }
+    if (wallUI.sel !== null && SQ.mg.wallReach(st, wallUI.sel).some(([y, x]) => y === r && x === c)) { wallUI.dest = [r, c]; renderStage(); }
+  };
+  ACT.wallEdge = (arg) => {
+    const st = wallSt(); if (!st || wallUI.sel === null || !wallUI.dest) return;
+    const [t, r, c] = arg.split(',');
+    const n = SQ.mg.wallMove(st, wallUI.sel, wallUI.dest[0], wallUI.dest[1], [t, Number(r), Number(c)]);
+    if (n) wallCommit(n);
+  };
+  ACT.wallRestart = () => { if (confirm('판을 처음부터 다시 시작할까요?')) ACT.finalPlay(); };
+  ACT.wallUndo = () => {
+    if (wallUI.sel !== null) { wallUI = { sel: null, dest: null }; return renderStage(); }
+    const prev = wallHist.pop(); if (!prev) return toast('되돌릴 수 없어요.');
+    setGame({ final: { ...G.final, wall: prev } });
+  };
+  function wallBoard() {
+    const st = wallSt(); if (!st) return '';
+    const col = { a: 'var(--red2)', b: 'var(--gold)' };
+    const who = st.turn === 'a' ? G.final.a : G.final.b;
+    const live = SQ.mg.wallScore(st);
+    let msg;
+    if (st.phase === 'over') msg = `<b class="gold-t">끝! ${nm(G.final.a)} ${st.score.a}칸 : ${st.score.b}칸 ${nm(G.final.b)}</b>`;
+    else if (st.phase === 'place') msg = `<b style="color:${col[st.turn]}">${esc(nm(who))}</b> — 빈 칸을 눌러 말을 하나 놓으세요 (남은 말 ${st.placeLeft[st.turn]}개)`;
+    else if (wallUI.sel === null) msg = `<b style="color:${col[st.turn]}">${esc(nm(who))}</b> 차례 — 움직일 내 말을 누르세요`;
+    else if (!wallUI.dest) msg = `<b style="color:${col[st.turn]}">${esc(nm(who))}</b> — 초록 칸 중 갈 곳을 누르세요 (그 말을 한 번 더 누르면 제자리)`;
+    else msg = `<b style="color:${col[st.turn]}">${esc(nm(who))}</b> — 흰 막대 중 울타리를 세울 곳을 누르세요`;
+    const opts = { interactive: st.phase !== 'over', px: 620, sel: wallUI.sel };
+    if (wallUI.sel !== null) {
+      opts.reach = SQ.mg.wallReach(st, wallUI.sel);
+      if (wallUI.dest) { opts.dest = wallUI.dest; opts.edges = SQ.mg.wallEdgesFree(st, wallUI.dest[0], wallUI.dest[1]); }
+    }
+    const side = (k) => `<div class="card" style="text-align:center;min-width:170px;${st.turn === k && st.phase !== 'over' ? `border-color:${col[k]}` : ''}"><div style="color:${col[k]};font-size:2.2rem">●</div><b style="font-size:1.6rem">${esc(nm(G.final[k]))}</b><div class="big-num" style="font-size:2.6rem">${st.phase === 'over' ? st.score[k] : live[k]}</div><div class="dim">확보한 칸</div></div>`;
+    return `<p style="text-align:center;font-size:1.35rem;margin:10px 0">${msg}</p>
+      <div class="row" style="justify-content:center;align-items:center;gap:20px">${side('a')}<div style="flex:0 1 620px">${SQ.mg.wallSVG(st, opts)}</div>${side('b')}</div>`;
+  }
   ACT.finalWin = (side) => {
     const z = G.final; if (z.state === 'done') return;
     const winner = z[side];
@@ -567,7 +678,10 @@
     el.className = 'timer' + (r <= 5 ? ' warn' : '');
     if (r !== lastSec && r <= 5 && r > 0) SQ.sfx.tick();
     lastSec = r;
-    if (r === 0 && G.quiz && G.quiz.state === 'open' && ['mm1', 'sideB', 'revival'].includes(G.phase)) ACT.qClose();
+    if (r === 0 && G.quiz && G.quiz.state === 'open' && ['mm1', 'sideB'].includes(G.phase)) ACT.qClose();
+    if (r === 0 && G.phase === 'revival' && (G.revival || {}).mode !== 'magic' && G.quiz && G.quiz.state === 'open') ACT.qClose();
+    if (r === 0 && G.phase === 'sideA' && G.sideA && G.sideA.state === 'play') ACT.sideAEnd();
+    if (r === 0 && G.phase === 'revival' && G.revival && G.revival.ms && G.revival.ms.state === 'play') ACT.revMagicEnd();
   }
 
   // ================= 화면 그리기 =================
@@ -687,16 +801,26 @@
     },
     sideA: {
       stage: () => {
-        const T = teams(); const done = (G.sideA && G.sideA.done) || {};
-        return `<div class="stage-title">🧊 쌓기나무 데스매치</div>
-          <div class="stage-sub">디벗으로 <b class="gold-t">quoridorgame.com → 큐브 세기 → 대결</b>에서 모둠별 방을 만들어 겨루세요. 모둠 1등은 +${R.sideAReward}피스 (감옥에 있으면 부활만).<br>감옥에 있는 친구는 감옥 미션도 함께 도전할 수 있어요.</div>
-          <div class="grid-cards">${Object.keys(T).sort().map((t) => `<div class="slot ${done[t] ? 'done' : ''}"><div class="rank">${t}모둠</div>${done[t] ? `🏆 ${esc(nm(done[t]))}` : `<span class="dim">${T[t].map((id) => esc(nm(id))).join(', ')}</span>`}</div>`).join('')}</div>`;
+        const T = teams(); const z = G.sideA || {}; const done = z.done || {};
+        const sample = [[3, 2, 1], [2, 1, 0], [1, 0, 0]]; // 예시 그림 (실제 문제는 TV에 보이지 않음)
+        const head = `<div class="row" style="align-items:center;gap:24px"><div style="width:220px">${SQ.mg.cubeSVG(sample, 220)}</div>
+          <div class="grow"><div class="stage-title">🧊 쌓기나무 세기</div>
+          <div class="stage-sub" style="margin:0">디벗에 나오는 쌓기나무 <b class="gold-t">${SQ.mg.CUBE_COUNT}문제</b>의 개수를 세어 입력하세요. 보이지 않는 아래쪽 쌓기나무도 세야 해요!<br>
+          한 번 낸 답은 고칠 수 없어요. 많이 맞힌 순 → 같으면 빨리 끝낸 순으로 <b>모둠 1등 +${R.sideAReward}피스</b> (감옥에 있으면 부활)</div></div></div>`;
+        const cards = Object.keys(T).sort().map((t) => {
+          const rows = saRank(T[t]).map((r, i) => `<div class="row" style="justify-content:space-between;${i === 0 && r.score ? 'color:var(--gold)' : ''}"><span>${esc(nm(r.id))}${isPrison(r.id) ? ' ⛓' : ''}</span><span>${r.done ? `${r.score}/${SQ.mg.CUBE_COUNT}${r.done >= SQ.mg.CUBE_COUNT ? ' ✔' : ''}` : '<span class="dim">-</span>'}</span></div>`).join('');
+          return `<div class="slot ${done[t] ? 'done' : ''}"><div class="rank">${t}모둠 ${done[t] ? `🏆 ${esc(nm(done[t]))}` : ''}</div><div style="font-size:1.1rem;line-height:1.7">${rows}</div></div>`;
+        }).join('');
+        return head + `<div class="grid-cards" style="margin-top:14px">${cards}</div>`;
       },
       controls: () => {
-        const T = teams(); const done = (G.sideA && G.sideA.done) || {};
-        return Object.keys(T).sort().map((t) => done[t] ? `<span class="badge green">${t}모둠 ✓</span>` :
-          `<select id="sa_${t}" style="width:auto"><option value="">${t}모둠 1등</option>${T[t].map((id) => `<option value="${id}">${esc(nm(id))}</option>`).join('')}</select><button class="mini gold" data-act="sideAWin" data-arg="${t}">지급</button>`).join(' ')
-          + ` <a href="${SQ.LINKS.cubes}" target="_blank"><button class="mini">큐브 세기 열기</button></a>`;
+        const T = teams(); const z = G.sideA || {}; const done = z.done || {};
+        const st = z.state || 'ready';
+        const main = `<button class="${st === 'ready' ? 'primary' : ''}" data-act="sideAStart">${st === 'ready' ? '🧊 게임 시작' : '새 문제로 다시'}</button>
+          <button class="${st === 'play' ? 'primary' : ''}" data-act="sideAEnd" ${st !== 'play' ? 'disabled' : ''}>마감</button>
+          <button class="gold" data-act="sideAAuto" ${st !== 'end' ? 'disabled' : ''}>모둠 1등 자동 지급</button><span class="sep"></span>`;
+        return main + Object.keys(T).sort().map((t) => done[t] ? `<span class="badge green">${t}모둠 ✓</span>` :
+          `<select id="sa_${t}" style="width:auto"><option value="">${t}모둠 직접 선택</option>${T[t].map((id) => `<option value="${id}">${esc(nm(id))}</option>`).join('')}</select><button class="mini gold" data-act="sideAWin" data-arg="${t}">지급</button>`).join(' ');
       },
     },
     mm2: {
@@ -770,16 +894,26 @@
         const part = (z.part || []).map((id) => `<span class="badge ${isPrison(id) ? 'red' : ''}" style="font-size:1.05rem;padding:6px 12px">${w.includes(id) ? '🏆 ' : ''}${esc(nm(id))}${isPrison(id) ? ' ⛓' : ''}</span>`).join(' ');
         const intro = `<div class="stage-title">🔥 패자부활전</div><div class="stage-sub">감옥의 모든 사람 + 생존자 하위 6명 참가. 선착순 ${R.revivalWinners}명: 감옥이면 <b>피스 1개로 부활</b>, 생존자면 +${R.revivalReward}</div>
           <div style="line-height:2.4;margin-bottom:16px">${part}</div>`;
-        if (z.mode === 'manual') return intro + `<div class="card" style="font-size:1.4rem">디벗으로 <b class="gold-t">quoridorgame.com → 신의 시험</b>(3×3 마방진)을 풀고, 완성한 화면을 선생님께 보여 주세요!</div>`;
+        if (z.mode === 'magic') {
+          const res = z.ms ? rmRank() : [];
+          const rows = res.map((r, i) => `<tr style="${i < R.revivalWinners && r.solved ? 'color:var(--gold)' : ''}"><td>${i + 1}</td><td>${esc(nm(r.id))}${isPrison(r.id) ? ' ⛓' : ''}</td><td>${'◆'.repeat(r.solved)}${'◇'.repeat(SQ.mg.MAGIC_COUNT - r.solved)}</td><td class="dim">${r.solved ? (r.t / 1000).toFixed(1) + '초' : ''}</td></tr>`).join('');
+          return intro + `<div class="row" style="align-items:flex-start;gap:24px">
+            <div class="card" style="font-size:1.3rem;line-height:1.8;max-width:520px"><b class="gold-t">🔢 마방진</b><br>빈칸에 수를 넣어 <b>가로·세로·대각선</b> 세 수의 합이 모두 같게 만드세요.<br>
+            1번: 1~9, 합 15 (힌트 많음) · 2번: 1~9, 합 15 · 3번: 2~10, 합 18<br>많이 푼 순 → 빨리 푼 순으로 ${R.revivalWinners}명!</div>
+            ${z.ms ? `<table style="font-size:1.25rem;flex:1">${rows}</table>` : ''}</div>`;
+        }
         if (G.quiz && G.quiz.state === 'end') return intro;
         return intro + quizStage('수학 서바이벌', `6학년 수학 ${R.revivalCount}문항 — 많이 맞히고 빨리 푼 순서로 ${R.revivalWinners}명`);
       },
       controls: () => {
         const z = G.revival || {};
-        const mode = `<button class="mini ${z.mode !== 'manual' ? 'sel' : ''}" data-act="revMode" data-arg="app">앱 수학</button><button class="mini ${z.mode === 'manual' ? 'sel' : ''}" data-act="revMode" data-arg="manual">신의 시험</button><button class="mini" data-act="revRefresh">참가자 다시 뽑기</button><span class="sep"></span>`;
-        if (z.mode === 'manual') {
-          return mode + (z.part || []).map((id) => `<button class="mini ${(z.winners || []).includes(id) ? 'sel' : ''}" data-act="revPick" data-arg="${id}">${esc(nm(id))}</button>`).join('')
-            + ` <button class="gold" data-act="revSettleManual" ${z.done ? 'disabled' : ''}>정산</button> <a href="${SQ.LINKS.godsTest}" target="_blank"><button class="mini">신의 시험 열기</button></a>`;
+        const mode = `<button class="mini ${z.mode !== 'magic' ? 'sel' : ''}" data-act="revMode" data-arg="app">수학 퀴즈</button><button class="mini ${z.mode === 'magic' ? 'sel' : ''}" data-act="revMode" data-arg="magic">마방진</button><button class="mini" data-act="revRefresh">참가자 다시 뽑기</button><span class="sep"></span>`;
+        if (z.mode === 'magic') {
+          if (z.done) return mode + '<span class="badge green">정산 완료</span>';
+          const st = z.ms ? z.ms.state : 'ready';
+          return mode + `<button class="${st === 'ready' ? 'primary' : ''}" data-act="revMagicStart">${z.ms ? '새 문제로 다시' : '🔢 마방진 시작'}</button>
+            <button data-act="revMagicEnd" ${st !== 'play' ? 'disabled' : ''}>마감</button>
+            <button class="gold" data-act="revMagicSettle" ${!z.ms ? 'disabled' : ''}>상위 ${R.revivalWinners}명 정산</button>`;
         }
         return mode + (z.done ? '<span class="badge green">정산 완료</span>' : quizControls());
       },
@@ -790,9 +924,16 @@
         const bets = A.final_bet || {};
         const ca = Object.values(bets).filter((b) => b.pick === 'a').length, cb = Object.values(bets).filter((b) => b.pick === 'b').length;
         const side = (k, c) => `<div class="card" style="flex:1;text-align:center;${z.winner === z[k] ? 'border-color:var(--gold)' : ''}"><div class="dim">${k === 'a' ? 'A' : 'B'}</div><div style="font-size:3rem;font-weight:900">${esc(nm(z[k]))}</div>${SQ.hex(P[z[k]] ? P[z[k]].pieces : 0, 'big')}<div class="dim" style="margin-top:8px">예측 ${c}명</div></div>`;
-        return `<div class="stage-title">⚔ 결승 · 벽바둑</div><div class="stage-sub">피스 상위 2명의 1:1 대결. 나머지는 디벗으로 승자를 예측하고 피스 1~${R.finalBetMax}개를 걸어요 (적중하면 건 만큼 더, 빗나가면 잃음)</div>
-          <div class="row" style="align-items:stretch">${side('a', ca)}<div style="align-self:center;font-size:3rem;font-weight:900" class="red-t">VS</div>${side('b', cb)}</div>
-          ${z.state === 'play' ? `<p style="text-align:center;font-size:1.3rem;margin-top:20px">quoridorgame.com 벽바둑 → 2인 로컬 대전 · 자기 구역이 더 넓은 사람이 승리</p>` : ''}
+        const rules = `<div class="card" style="margin-top:16px;font-size:1.2rem;line-height:1.8"><b class="gold-t">🧱 울타리 땅따먹기 규칙</b><br>
+          ① 7×7 판에 각자 말 2개로 시작, 번갈아 1개씩 2개를 더 놓아요.<br>
+          ② 내 차례: 내 말 하나를 가로·세로로 <b>0~2칸</b> 움직이고, 도착한 칸의 한 변에 <b>울타리</b>를 세워요. (울타리와 말은 지나갈 수 없음)<br>
+          ③ 모든 구역이 한 사람의 말만 품게 되면 끝! <b>내 말만 있는 구역의 칸 수</b>가 더 많은 사람이 우승.</div>`;
+        if ((z.state === 'play' || z.state === 'done') && z.wall) {
+          return `<div class="row"><div class="stage-title grow">⚔ 결승 · 울타리 땅따먹기</div><span class="dim">예측 ${esc(nm(z.a))} ${ca}명 · ${esc(nm(z.b))} ${cb}명</span></div>${wallBoard()}
+            ${z.state === 'done' ? `<div style="text-align:center;font-size:3rem;margin-top:12px" class="gold-t">👑 ${esc(nm(z.winner))} 우승!</div>` : ''}`;
+        }
+        return `<div class="stage-title">⚔ 결승 · 울타리 땅따먹기</div><div class="stage-sub">피스 상위 2명의 1:1 대결. 나머지는 디벗으로 승자를 예측하고 피스 1~${R.finalBetMax}개를 걸어요 (적중하면 건 만큼 더, 빗나가면 잃음)</div>
+          <div class="row" style="align-items:stretch">${side('a', ca)}<div style="align-self:center;font-size:3rem;font-weight:900" class="red-t">VS</div>${side('b', cb)}</div>${rules}
           ${z.state === 'done' ? `<div style="text-align:center;font-size:3rem;margin-top:20px" class="gold-t">👑 ${esc(nm(z.winner))} 우승!</div>` : ''}`;
       },
       controls: () => {
@@ -802,9 +943,11 @@
         return `${z.state === 'ready' ? `${sel('fa', z.a)} ${sel('fb', z.b)} <button class="mini" data-act="finalSet">결승 진출자 변경</button>` : ''}
           <button class="${z.state === 'ready' ? 'primary' : ''}" data-act="finalBet" ${z.state !== 'ready' ? 'disabled' : ''}>예측 베팅 시작</button>
           <button class="${z.state === 'bet' ? 'primary' : ''}" data-act="finalPlay" ${z.state !== 'bet' ? 'disabled' : ''}>대결 시작</button>
-          <a href="${SQ.LINKS.wallGo}" target="_blank"><button class="mini">벽바둑 열기</button></a>
-          <button class="gold" data-act="finalWin" data-arg="a" ${z.state !== 'play' ? 'disabled' : ''}>A 승리</button>
-          <button class="gold" data-act="finalWin" data-arg="b" ${z.state !== 'play' ? 'disabled' : ''}>B 승리</button>`;
+          <button class="mini" data-act="wallUndo" ${z.state !== 'play' ? 'disabled' : ''}>↩ 되돌리기</button>
+          <button class="mini" data-act="wallRestart" ${z.state !== 'play' ? 'disabled' : ''}>새 판</button>
+          <span class="sep"></span>
+          <button class="gold" data-act="finalWin" data-arg="a" ${z.state !== 'play' ? 'disabled' : ''}>${esc(nm(z.a))} 우승 확정</button>
+          <button class="gold" data-act="finalWin" data-arg="b" ${z.state !== 'play' ? 'disabled' : ''}>${esc(nm(z.b))} 우승 확정</button>`;
       },
     },
     awards: {
