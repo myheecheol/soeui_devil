@@ -66,6 +66,24 @@
     }
   }
 
+  function showWriteError(e, what) {
+    console.error('저장 실패', what, e);
+    let el = document.getElementById('sq-write-err');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'sq-write-err';
+      el.style.cssText = 'position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:9999;max-width:92vw;' +
+        'background:#b3132b;color:#fff;padding:12px 18px;border-radius:10px;font:600 15px/1.45 sans-serif;' +
+        'box-shadow:0 6px 24px rgba(0,0,0,.5);cursor:pointer;white-space:pre-line';
+      el.onclick = () => el.remove();
+      document.body.appendChild(el);
+    }
+    const denied = /permission/i.test((e && (e.code || e.message)) || '');
+    el.textContent = denied
+      ? '⚠ 저장이 거부되었습니다 (권한 없음)\n교사 화면이라면: Firebase 규칙의 교사 이메일이 로그인한 이메일과 똑같은지(소문자) 확인하세요.\n(눌러서 닫기)'
+      : '⚠ 저장하지 못했습니다: ' + ((e && e.message) || e) + '\n(눌러서 닫기)';
+  }
+
   class FirebaseSync {
     constructor(cfg) {
       this.mode = 'firebase';
@@ -89,9 +107,16 @@
       return () => ref.off('value', h);
     }
     async get(path) { return (await this.db.ref(path).get()).val(); }
-    set(path, v) { return this.db.ref(path).set(v === undefined ? null : v); }
-    update(obj) { return this.db.ref().update(obj); }
-    async push(path, v) { const r = this.db.ref(path).push(); await r.set(v); return r.key; }
+    // 저장이 거부되면(규칙의 교사 이메일 불일치 등) 화면에 빨간 안내를 띄움
+    _w(p, what) {
+      return p.catch((e) => {
+        showWriteError(e, what);
+        throw e;
+      });
+    }
+    set(path, v, quiet) { const p = this.db.ref(path).set(v === undefined ? null : v); return quiet ? p : this._w(p, path); }
+    update(obj) { return this._w(this.db.ref().update(obj), Object.keys(obj)[0] || ''); }
+    async push(path, v) { const r = this.db.ref(path).push(); await this._w(r.set(v), path); return r.key; }
     now() { return Date.now() + this.offset; }
     uid() { return this.auth.currentUser ? this.auth.currentUser.uid : null; }
   }

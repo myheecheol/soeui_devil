@@ -64,7 +64,7 @@
         const real = await S.get('secrets/codes/' + pid);
         if (String(real) !== code) throw new Error('code');
       }
-      await S.set('claims/' + pid, { uid: S.uid(), code, t: now() });
+      await S.set('claims/' + pid, { uid: S.uid(), code, t: now() }, true); // 틀린 코드는 규칙이 거부함 → 빨간 안내 없이 처리
       me = pid; store.setItem('sq_me', pid); listenMine(); lastKey = '';
       SQ.sfx.open(); afterData();
     } catch (e) {
