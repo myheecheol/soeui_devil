@@ -1,0 +1,3 @@
+# Netlify 설정: 다시 배포하면 디벗에 바로 새 버전이 뜨도록 매번 확인하게 함
+/*
+  Cache-Control: no-cache

@@ -1,0 +1,38 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "game":    { ".read": "auth != null", ".write": "auth.token.email === 'TEACHER_EMAIL'" },
+    "players": { ".read": "auth != null", ".write": "auth.token.email === 'TEACHER_EMAIL'" },
+    "deal":    { ".read": "auth != null", ".write": "auth.token.email === 'TEACHER_EMAIL'" },
+    "log":     { ".read": "auth != null", ".write": "auth.token.email === 'TEACHER_EMAIL'" },
+    "secrets": { ".read": "auth.token.email === 'TEACHER_EMAIL'", ".write": "auth.token.email === 'TEACHER_EMAIL'" },
+    "notice": {
+      ".write": "auth.token.email === 'TEACHER_EMAIL'",
+      "$pid": { ".read": "auth != null" }
+    },
+    "claims": {
+      ".read": "auth.token.email === 'TEACHER_EMAIL'",
+      ".write": "auth.token.email === 'TEACHER_EMAIL'",
+      "$pid": {
+        ".write": "auth != null && newData.child('uid').val() === auth.uid && newData.child('code').val() === root.child('secrets/codes/' + $pid).val()"
+      }
+    },
+    "answers": {
+      ".read": "auth != null",
+      ".write": "auth.token.email === 'TEACHER_EMAIL'",
+      "$key": {
+        "$pid": {
+          ".write": "auth != null && root.child('claims/' + $pid + '/uid').val() === auth.uid"
+        }
+      }
+    },
+    "inbox": {
+      ".read": "auth.token.email === 'TEACHER_EMAIL'",
+      ".write": "auth.token.email === 'TEACHER_EMAIL'",
+      "$id": {
+        ".write": "auth != null && !data.exists() && root.child('claims/' + newData.child('pid').val() + '/uid').val() === auth.uid"
+      }
+    }
+  }
+}

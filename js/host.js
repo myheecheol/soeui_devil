@@ -1,0 +1,877 @@
+/* 소의스플랜 · 교사 진행 화면 */
+(function () {
+  const S = SQ.createSync();
+  const R = SQ.RULES;
+  const esc = SQ.esc;
+  const Q = SQ.Q;
+  const $ = (s) => document.querySelector(s);
+
+  let G = {}, P = {}, A = {}, L = {}, CL = {}, DEAL = {};
+  let loaded = { players: false };
+  let pendingBox = null;
+  const handled = new Set();
+  const flashes = {};
+  let toolsTab = 'players';
+  let lastCtlKey = '';
+  let lastSec = null;
+
+  // ================= 시작 =================
+  async function boot() {
+    $('#modeBadge').textContent = S.mode === 'firebase' ? '온라인 연동' : '로컬 모드';
+    $('#modeBadge').className = 'badge ' + (S.mode === 'firebase' ? 'green' : 'gold');
+    await S.init({ teacher: true });
+    if (S.mode === 'firebase' && !S.isTeacher()) {
+      $('#login').classList.remove('hidden');
+      $('#lgBtn').onclick = async () => {
+        try { await S.teacherLogin($('#lgEmail').value.trim(), $('#lgPw').value); $('#login').classList.add('hidden'); start(); }
+        catch (e) { $('#lgErr').textContent = '로그인 실패: ' + e.message; }
+      };
+      return;
+    }
+    start();
+  }
+
+  function start() {
+    S.on('game', (v) => { G = v || {}; render(); });
+    S.on('players', (v) => {
+      const old = P; P = v || {}; loaded.players = true;
+      for (const id in P) {
+        if (old[id] && old[id].pieces !== P[id].pieces) {
+          flashes[id] = P[id].pieces > old[id].pieces ? 'flash-up' : 'flash-down';
+          setTimeout(() => { delete flashes[id]; renderBoard(); }, 1600);
+        }
+      }
+      if (pendingBox) { const b = pendingBox; pendingBox = null; processInbox(b); }
+      render();
+    });
+    S.on('answers', (v) => { A = v || {}; renderStage(); renderBoard(); });
+    S.on('log', (v) => { L = v || {}; if ($('#tools').open && toolsTab === 'log') renderTools(); renderStage(); });
+    S.on('claims', (v) => { CL = v || {}; renderStage(); });
+    S.on('deal', (v) => { DEAL = v || {}; renderStage(); });
+    S.on('inbox', (v) => processInbox(v || {}));
+    setInterval(tick, 250);
+    document.addEventListener('keydown', (e) => {
+      if (e.target.matches('input,textarea,select')) return;
+      if (e.key === 'h' || e.key === 'H') document.body.classList.toggle('hide-controls');
+    });
+  }
+
+  // ================= 공통 도구 =================
+  const now = () => S.now();
+  const ids = () => Object.keys(P);
+  const isPrison = (id) => P[id] && P[id].status === 'prison';
+  const aliveIds = () => ids().filter((id) => !isPrison(id));
+  const prisonIds = () => ids().filter(isPrison);
+  const nm = (id) => (P[id] ? P[id].name : '?');
+  const teams = () => { const t = {}; for (const id of ids()) (t[P[id].team] = t[P[id].team] || []).push(id); return t; };
+
+  function setGame(patch) {
+    const u = {};
+    for (const [k, v] of Object.entries(patch)) u['game/' + k] = v;
+    Object.assign(G, patch);
+    return S.update(u);
+  }
+
+  function toast(msg, kind = '') {
+    const d = document.createElement('div');
+    d.className = 'toast ' + kind; d.textContent = msg;
+    $('#toasts').appendChild(d);
+    setTimeout(() => d.remove(), 4200);
+  }
+  function overlay(big, sub = '', ms = 2600, cls = '') {
+    $('#overlay').innerHTML = `<div class="overlay" data-act="closeOverlay"><div class="msg"><div class="big ${cls}">${esc(big)}</div><div style="font-size:1.6rem;margin-top:10px">${esc(sub)}</div></div></div>`;
+    if (ms) setTimeout(() => { $('#overlay').innerHTML = ''; }, ms);
+  }
+  function notice(pid, msg, kind = '') { return S.set('notice/' + pid, { msg, kind, t: now() }); }
+
+  /* 피스 변동 처리 (모든 변동은 여기만 거친다)
+   * item: { pid, delta, reason } | { pid, kind:'revive', reason } | { pid, kind:'prison', reason }
+   * 감옥에 있는 학생은 force가 없으면 피스가 늘거나 줄지 않는다(부활만 가능). */
+  function changes(items, grp) {
+    const u = {}; const ev = [];
+    for (const it of items) {
+      const p = P[it.pid]; if (!p) continue;
+      const before = p.pieces;
+      if (it.kind === 'revive') {
+        if (p.status !== 'prison') continue;
+        p.status = 'alive'; p.pieces = R.revivePieces; p.revives = (p.revives || 0) + 1;
+        ev.push(['revive', it.pid]);
+      } else if (it.kind === 'prison') {
+        if (p.status === 'prison') continue;
+        p.pieces = 0; p.status = 'prison'; p.prisonCount = (p.prisonCount || 0) + 1;
+        ev.push(['prison', it.pid]);
+      } else {
+        if (p.status === 'prison' && !it.force) continue;
+        if (!it.delta) continue;
+        p.pieces = Math.max(0, p.pieces + it.delta);
+        if (p.pieces === 0 && p.status !== 'prison') {
+          p.status = 'prison'; p.prisonCount = (p.prisonCount || 0) + 1; ev.push(['prison', it.pid]);
+        } else if (p.pieces > 0 && p.status === 'prison') {
+          p.status = 'alive';
+        }
+      }
+      u['players/' + it.pid] = { ...p };
+      const entry = { t: now(), pid: it.pid, delta: p.pieces - before, reason: it.reason || '', after: p.pieces, kind: it.kind || 'delta' };
+      if (grp) entry.grp = grp;
+      u['log/' + SQ.rid()] = entry;
+    }
+    if (Object.keys(u).length) S.update(u);
+    for (const [type, pid] of ev) {
+      if (type === 'prison') { toast(`⛓ ${nm(pid)} 감옥행!`, 'red'); SQ.sfx.prison(); notice(pid, '피스가 0개가 되어 감옥에 들어왔어요. 감옥 미션으로 탈출하세요!', 'red'); }
+      if (type === 'revive') { toast(`✦ ${nm(pid)} 부활!`, 'green'); SQ.sfx.revive(); }
+    }
+  }
+
+  // ================= 학생 요청 처리 =================
+  function processInbox(box) {
+    if (!loaded.players) { pendingBox = box; return; }
+    const keys = Object.keys(box).sort((a, b) => (box[a].t || 0) - (box[b].t || 0));
+    const u = {};
+    for (const k of keys) {
+      if (handled.has(k)) continue;
+      handled.add(k);
+      try { handle(box[k]); } catch (e) { console.error(e); }
+      u['inbox/' + k] = null;
+    }
+    if (Object.keys(u).length) S.update(u);
+  }
+
+  function handle(m) {
+    const me = P[m.pid]; if (!me) return;
+    if (m.type === 'give' || m.type === 'rescue') return handleTrade(m);
+    if (m.type === 'escape') {
+      if (!isPrison(m.pid)) return;
+      changes([{ pid: m.pid, kind: 'revive', reason: '감옥 미션 탈출' }]);
+      notice(m.pid, '감옥 미션 성공! 피스 1개로 부활했어요.', 'green');
+      overlay('✦ 탈출 성공', `${me.name} — 감옥 미션 ${m.streak}연속 정답`, 2500, 'green-t');
+      return;
+    }
+    if (m.type === 'mm2') return handleMm2(m);
+    if (m.type === 'offer') {
+      const o = G.offer;
+      if (!o || !o.open || o.id !== m.id || isPrison(m.pid) || (o.acc && o.acc[m.pid])) return;
+      if (me.pieces - o.cost < 1) { notice(m.pid, '피스가 부족해서 제안을 받아들일 수 없어요.', 'red'); return; }
+      changes([{ pid: m.pid, delta: -o.cost, reason: '데블의 제안 수락' }]);
+      S.set('game/offer/acc/' + m.pid, true);
+      notice(m.pid, `데블의 제안을 수락했어요 (−${o.cost})`, 'gold');
+      toast(`😈 ${me.name} 제안 수락`);
+    }
+  }
+
+  function handleTrade(m) {
+    const from = P[m.pid], to = P[m.to];
+    if (!G.trading) return notice(m.pid, '지금은 거래 시간이 아니에요.', 'red');
+    if (!to || m.to === m.pid) return;
+    if (isPrison(m.pid)) return notice(m.pid, '감옥에서는 거래할 수 없어요.', 'red');
+    const grp = SQ.rid();
+    if (m.type === 'give') {
+      const n = Math.max(1, Math.min(R.tradeMax, m.n | 0));
+      if (isPrison(m.to)) return notice(m.pid, '감옥에 있는 친구에게는 [구원]만 할 수 있어요.', 'red');
+      if (from.pieces - n < 1) return notice(m.pid, '피스는 최소 1개를 남겨야 해요.', 'red');
+      changes([{ pid: m.pid, delta: -n, reason: `거래: ${to.name}에게 줌` }, { pid: m.to, delta: n, reason: `거래: ${from.name}에게 받음` }], grp);
+      notice(m.pid, `${to.name}에게 피스 ${n}개를 줬어요.`); notice(m.to, `${from.name}에게서 피스 ${n}개를 받았어요!`, 'green');
+      toast(`🤝 ${from.name} → ${to.name} 피스 ${n}`); SQ.sfx.gain();
+    } else {
+      if (!isPrison(m.to)) return notice(m.pid, '그 친구는 감옥에 있지 않아요.', 'red');
+      if (from.pieces - R.rescueCost < 1) return notice(m.pid, `구원하려면 피스가 ${R.rescueCost + 1}개 이상 있어야 해요.`, 'red');
+      changes([{ pid: m.pid, delta: -R.rescueCost, reason: `구원: ${to.name}` }, { pid: m.to, kind: 'revive', reason: `${from.name}의 구원` }], grp);
+      notice(m.pid, `${to.name}을(를) 구원했어요 (−${R.rescueCost})`); notice(m.to, `${from.name}이(가) 당신을 구원했어요! 피스 1개로 부활`, 'green');
+      overlay('🕊 구원', `${from.name} → ${to.name}`, 2500, 'gold-t');
+    }
+  }
+
+  // ================= 퀴즈 엔진 (메인1 · 사이드B · 부활전) =================
+  const QUIZ = {
+    mm1: { list: () => Q().hiddenMedia, time: R.mm1Time, bet: true },
+    sideB: { list: () => Q().social, time: R.sideBTime },
+    revival: { list: () => Q().survival, time: R.revivalTime },
+  };
+  const qById = (key, id) => QUIZ[key].list().find((q) => q.id === id);
+  const curQ = () => (G.quiz && G.quiz.qi >= 0 ? qById(G.quiz.key, G.quiz.qids[G.quiz.qi]) : null);
+  const ansOf = (key, qi) => A[`${key}_${qi}`] || {};
+
+  function setupQuiz(key) {
+    let list = QUIZ[key].list();
+    let qids = list.map((q) => q.id);
+    if (key === 'sideB') qids = SQ.shuffle(qids).slice(0, R.sideBCount);
+    if (key === 'revival') qids = SQ.shuffle(qids).slice(0, R.revivalCount);
+    return { key, qids, qi: -1, state: 'ready', settled: {}, part: [] };
+  }
+  function quizParticipants(key) {
+    if (key === 'mm1') return aliveIds();
+    if (key === 'sideB') return ids();
+    if (key === 'revival') return (G.revival && G.revival.part) || [];
+    return [];
+  }
+
+  const ACT = {};
+  ACT.qOpen = () => {
+    const z = G.quiz; if (!z) return;
+    if (z.qi + 1 >= z.qids.length) return;
+    const qi = z.qi + 1;
+    setGame({ quiz: { ...z, qi, state: 'open', part: quizParticipants(z.key), openAt: now() }, timerEnd: now() + QUIZ[z.key].time * 1000 });
+    SQ.sfx.open();
+  };
+  ACT.qClose = () => { if (G.quiz && G.quiz.state === 'open') setGame({ quiz: { ...G.quiz, state: 'closed' }, timerEnd: 0 }); };
+  ACT.qReveal = () => {
+    const z = G.quiz; if (!z || z.qi < 0) return;
+    if (z.key === 'mm1' && !(z.settled || {})[z.qi]) settleMm1(z.qi);
+    setGame({ quiz: { ...z, state: 'reveal', settled: { ...(z.settled || {}), [z.qi]: true } }, timerEnd: 0 });
+    SQ.sfx.reveal();
+  };
+  ACT.qEnd = () => {
+    const z = G.quiz; if (!z) return;
+    if (z.key === 'sideB') settleSideB();
+    if (z.key === 'revival') settleRevivalApp();
+    setGame({ quiz: { ...G.quiz, state: 'end' }, timerEnd: 0 });
+  };
+
+  function settleMm1(qi) {
+    const z = G.quiz; const q = qById('mm1', z.qids[qi]); const ans = ansOf('mm1', qi);
+    const part = (z.part || []).filter((id) => P[id] && !isPrison(id));
+    const items = [];
+    const tag = `히든 매체 ${qi + 1}번`;
+    if (q.type === 'majority') {
+      const cnt = q.choices.map(() => 0);
+      for (const id of part) if (ans[id]) cnt[ans[id].c]++;
+      const used = cnt.map((c, i) => [c, i]).filter(([c]) => c > 0);
+      const min = Math.min(...used.map(([c]) => c));
+      const tie = used.length < 2 || used.every(([c]) => c === min);
+      for (const id of part) {
+        if (!ans[id]) { items.push({ pid: id, delta: -1, reason: tag + ' 무응답' }); continue; }
+        if (!tie && cnt[ans[id].c] === min) items.push({ pid: id, delta: -1, reason: tag + ' 소수파' });
+      }
+    } else {
+      const mult = q.devil ? 2 : 1;
+      for (const id of part) {
+        const a = ans[id];
+        if (!a) { items.push({ pid: id, delta: -1, reason: tag + ' 무응답' }); continue; }
+        const bet = Math.max(1, Math.min(3, a.bet | 0));
+        items.push({ pid: id, delta: (a.c === q.answer ? 1 : -1) * bet * mult, reason: tag + (a.c === q.answer ? ' 정답' : ' 오답') + (q.devil ? ' (데블 2배)' : '') });
+      }
+    }
+    changes(items);
+  }
+
+  function quizScores(key) {
+    const z = G.quiz; const sc = {};
+    z.qids.forEach((qid, qi) => {
+      const q = qById(key, qid); const ans = ansOf(key, qi);
+      for (const [id, a] of Object.entries(ans)) {
+        sc[id] = sc[id] || { id, cnt: 0, time: 0 };
+        if (a.c === q.answer) { sc[id].cnt++; sc[id].time += a.t || 0; }
+      }
+    });
+    return Object.values(sc).sort((a, b) => (b.cnt - a.cnt) || (a.time - b.time));
+  }
+
+  function settleSideB() {
+    const sc = quizScores('sideB');
+    const total = G.quiz.qids.length;
+    const aliveSc = sc.filter((s) => P[s.id] && !isPrison(s.id) && s.cnt > 0);
+    const cut = aliveSc.length ? aliveSc[Math.min(R.sideBTop, aliveSc.length) - 1].cnt : Infinity;
+    const items = [];
+    for (const s of aliveSc) if (s.cnt >= cut) items.push({ pid: s.id, delta: R.sideAReward, reason: `세계 서바이벌 상위 (${s.cnt}/${total})` });
+    for (const s of sc) if (isPrison(s.id) && s.cnt === total) items.push({ pid: s.id, kind: 'revive', reason: `세계 서바이벌 ${total}문항 전부 정답` });
+    changes(items);
+    setGame({ sideBResult: sc.slice(0, 12).map((s) => ({ id: s.id, cnt: s.cnt })) });
+  }
+
+  function settleRevivalApp() {
+    const part = new Set(G.revival.part || []);
+    const sc = quizScores('revival').filter((s) => part.has(s.id) && s.cnt > 0).slice(0, R.revivalWinners);
+    payRevival(sc.map((s) => s.id));
+  }
+  function payRevival(winners) {
+    const items = winners.map((id) => isPrison(id)
+      ? { pid: id, kind: 'revive', reason: '패자부활전 승리' }
+      : { pid: id, delta: R.revivalReward, reason: '패자부활전 승리' });
+    changes(items);
+    setGame({ revival: { ...G.revival, winners, done: true } });
+    SQ.sfx.win();
+    overlay('패자부활전 결과', winners.map(nm).join(' · ') || '승자 없음', 3500, 'gold-t');
+  }
+
+  // ================= 단계 이동 =================
+  function enterPhase(id) {
+    const patch = { phase: id, timerEnd: 0 };
+    if (id === 'mm1' && (!G.quiz || G.quiz.key !== 'mm1')) patch.quiz = setupQuiz('mm1');
+    if (id === 'sideB') { if (!G.quiz || G.quiz.key !== 'sideB') patch.quiz = setupQuiz('sideB'); patch.trading = true; }
+    if (id === 'revival' && !G.revival) {
+      const bottom = SQ.ranked(P).filter((p) => p.status !== 'prison').slice(-6).map((p) => p.id);
+      patch.revival = { part: [...prisonIds(), ...bottom], mode: 'app', winners: [] };
+    }
+    if (id === 'revival' && (!G.quiz || G.quiz.key !== 'revival')) patch.quiz = setupQuiz('revival');
+    if (id === 'mm2' && !G.mm2) patch.mm2 = { state: 'ready', teams: [] };
+    if (id === 'mm3' && !G.mm3) patch.mm3 = { round: 0, hi: 0, state: 'ready' };
+    if (id === 'sideA' && !G.sideA) patch.sideA = { done: {} };
+    if (id === 'final' && !G.final) {
+      const top = SQ.ranked(P).filter((p) => p.status !== 'prison');
+      patch.final = { a: top[0] && top[0].id, b: top[1] && top[1].id, state: 'ready' };
+    }
+    if (id !== 'sideB' && G.phase === 'sideB') patch.trading = false;
+    setGame(patch);
+    SQ.sfx.reveal();
+  }
+  ACT.phase = (id) => enterPhase(id);
+  ACT.phaseStep = (d) => {
+    const i = SQ.PHASES.findIndex((p) => p.id === (G.phase || 'lobby'));
+    const n = SQ.PHASES[Math.max(0, Math.min(SQ.PHASES.length - 1, i + Number(d)))];
+    enterPhase(n.id);
+  };
+  ACT.trading = () => { setGame({ trading: !G.trading }); toast(G.trading ? '🤝 거래 시간 시작' : '거래 시간 종료'); };
+  ACT.timer = (sec) => setGame({ timerEnd: Number(sec) ? now() + Number(sec) * 1000 : 0 });
+  ACT.closeOverlay = () => { $('#overlay').innerHTML = ''; };
+  ACT.sound = () => { SQ.soundOn = !SQ.soundOn; toast(SQ.soundOn ? '🔊 소리 켬' : '🔇 소리 끔'); render(true); };
+  ACT.hideCtl = () => document.body.classList.add('hide-controls');
+
+  // ----- 사이드 A -----
+  ACT.sideAWin = (team) => {
+    const sel = document.getElementById('sa_' + team); if (!sel || !sel.value) return;
+    const pid = sel.value;
+    changes([isPrison(pid) ? { pid, kind: 'revive', reason: '쌓기나무 데스매치 모둠 1등' } : { pid, delta: R.sideAReward, reason: '쌓기나무 데스매치 모둠 1등' }]);
+    setGame({ sideA: { ...G.sideA, done: { ...(G.sideA.done || {}), [team]: pid } } });
+    toast(`🧊 ${team}모둠 1등: ${nm(pid)}`, 'green'); SQ.sfx.gain();
+  };
+
+  // ----- 메인 2 : 침묵의 연합 -----
+  ACT.mm2Deal = () => {
+    if (G.mm2 && G.mm2.state !== 'ready' && !confirm('조각 카드를 다시 나눌까요? 지금까지 완성한 연합은 사라집니다.')) return;
+    const pool = SQ.shuffle(aliveIds());
+    const sentences = Q().telepathy;
+    const k = Math.min(7, Math.floor(pool.length / 3), sentences.length);
+    const sids = SQ.shuffle(sentences.map((_, i) => i)).slice(0, k);
+    const nos = SQ.shuffle(Array.from({ length: 90 }, (_, i) => i + 10));
+    const deal = {};
+    pool.forEach((pid, i) => {
+      deal[pid] = i < k * 3 ? { s: sids[Math.floor(i / 3)], f: i % 3, no: nos[i] } : { joker: true, no: nos[i] };
+    });
+    S.set('deal', deal);
+    setGame({ mm2: { state: 'open', k, sids, teams: [] }, timerEnd: now() + 7 * 60 * 1000 });
+    overlay('침묵의 연합', '지금부터 말하지 마세요. 조각을 확인하세요!', 2500, 'gold-t');
+  };
+  function handleMm2(m) {
+    const z = G.mm2;
+    if (G.phase !== 'mm2' || !z || z.state !== 'open') return notice(m.pid, '지금은 제출할 수 없어요.', 'red');
+    const byNo = {}; for (const [pid, c] of Object.entries(DEAL)) byNo[c.no] = pid;
+    const mem = (m.nos || []).map((n) => byNo[Number(n)]);
+    const fail = (why) => notice(m.pid, '연합 실패: ' + why, 'red');
+    if (mem.length !== 3 || mem.some((x) => !x)) return fail('없는 연합 번호가 있어요.');
+    if (new Set(mem).size !== 3) return fail('같은 번호를 두 번 썼어요.');
+    if (!mem.includes(m.pid)) return fail('내 번호도 들어가야 해요.');
+    const used = new Set((z.teams || []).flatMap((t) => t.m));
+    if (mem.some((x) => used.has(x))) return fail('이미 연합을 완성한 친구가 있어요.');
+    const cards = mem.map((x) => DEAL[x]);
+    const real = cards.filter((c) => !c.joker);
+    if (real.length < 2) return fail('조커는 한 장만 쓸 수 있어요.');
+    const s = real[0].s;
+    if (real.some((c) => c.s !== s)) return fail('서로 다른 문장의 조각이 섞였어요.');
+    if (cards.some((c, i) => !c.joker && c.f !== i)) return fail('조각의 순서가 틀렸어요.');
+    const teamsArr = [...(z.teams || []), { m: mem, s, t: now() }];
+    G.mm2 = { ...z, teams: teamsArr };
+    S.set('game/mm2/teams', teamsArr);
+    const rank = teamsArr.length;
+    mem.forEach((x) => notice(x, `연합 완성! ${rank}등으로 들어왔어요.`, 'green'));
+    toast(`🔗 ${rank}등 연합 완성: ${mem.map(nm).join(' · ')}`, 'green'); SQ.sfx.gain();
+  }
+  ACT.mm2Settle = () => {
+    const z = G.mm2; if (!z || z.state === 'done') return;
+    const items = [];
+    const done = new Set();
+    (z.teams || []).forEach((t, i) => {
+      const r = i + 1;
+      t.m.forEach((pid) => {
+        done.add(pid);
+        if (r <= 3) items.push({ pid, delta: R.mm2Reward[r - 1], reason: `침묵의 연합 ${r}등` });
+        else if (r >= z.k - 1) items.push({ pid, delta: -1, reason: `침묵의 연합 ${r}등 (하위)` });
+      });
+    });
+    for (const pid of Object.keys(DEAL)) if (!done.has(pid)) items.push({ pid, delta: -1, reason: '침묵의 연합 미완성' });
+    changes(items);
+    setGame({ mm2: { ...z, state: 'done' }, timerEnd: 0 });
+    SQ.sfx.reveal();
+  };
+
+  // ----- 메인 3 : 헤드라인 전쟁 -----
+  const mm3Key = (kind) => `mm3_${G.mm3.round}_${kind}`;
+  ACT.mm3Topic = () => setGame({ mm3: { ...G.mm3, hi: ((G.mm3.hi || 0) + 1) % Q().headlines.length } });
+  ACT.mm3Write = () => { setGame({ mm3: { ...G.mm3, state: 'write' }, timerEnd: now() + R.mm3WriteTime * 1000 }); SQ.sfx.open(); };
+  function latestByTeam() {
+    const subs = A[mm3Key('sub')] || {}; const out = {};
+    for (const [pid, s] of Object.entries(subs)) {
+      const tm = P[pid] && P[pid].team; if (!tm) continue;
+      if (!out[tm] || out[tm].t < s.t) out[tm] = { ...s, by: pid };
+    }
+    return out;
+  }
+  ACT.mm3Vote = () => {
+    const lt = latestByTeam();
+    const entries = SQ.shuffle(Object.keys(lt)).map((tm, i) => ({ lb: SQ.LABELS[i], team: tm, title: lt[tm].title || '', sub: lt[tm].sub || '' }));
+    if (!entries.length) return toast('제출된 제목이 없어요.', 'red');
+    setGame({ mm3: { ...G.mm3, state: 'vote', entries }, timerEnd: now() + 90 * 1000 });
+    SQ.sfx.open();
+  };
+  ACT.mm3Reveal = () => {
+    const z = G.mm3; if (z.state !== 'vote') return;
+    const votes = A[mm3Key('vote')] || {};
+    const tally = {}; z.entries.forEach((e) => { tally[e.lb] = 0; });
+    const teamOfLb = {}; z.entries.forEach((e) => { teamOfLb[e.lb] = String(e.team); });
+    for (const [pid, v] of Object.entries(votes)) {
+      if (!P[pid] || !v.v || !(v.v in tally)) continue;
+      if (teamOfLb[v.v] === String(P[pid].team)) continue; // 자기 모둠 표는 무효
+      tally[v.v]++;
+    }
+    const max = Math.max(...Object.values(tally));
+    const winners = max > 0 ? Object.keys(tally).filter((k) => tally[k] === max) : [];
+    const winTeams = new Set(winners.map((lb) => teamOfLb[lb]));
+    const items = [];
+    for (const pid of ids()) if (winTeams.has(String(P[pid].team))) items.push({ pid, delta: R.mm3Reward, reason: '헤드라인 전쟁 우승 모둠' });
+    for (const [pid, v] of Object.entries(votes)) {
+      const n = Math.max(0, Math.min(R.investMax, v.n | 0));
+      if (!n || !v.inv) continue;
+      items.push({ pid, delta: winners.includes(v.inv) ? n : -n, reason: '헤드라인 투자 ' + (winners.includes(v.inv) ? '적중' : '실패') });
+    }
+    changes(items);
+    setGame({ mm3: { ...z, state: 'reveal', tally, winners }, timerEnd: 0 });
+    SQ.sfx.win();
+  };
+  ACT.mm3Next = () => setGame({ mm3: { round: (G.mm3.round || 0) + 1, hi: ((G.mm3.hi || 0) + 1) % Q().headlines.length, state: 'ready' } });
+
+  // ----- 부활전 -----
+  ACT.revMode = (mode) => setGame({ revival: { ...G.revival, mode, winners: [] } });
+  ACT.revPick = (pid) => {
+    const w = (G.revival.winners || []).slice();
+    const i = w.indexOf(pid);
+    if (i >= 0) w.splice(i, 1); else if (w.length < R.revivalWinners) w.push(pid);
+    setGame({ revival: { ...G.revival, winners: w } });
+  };
+  ACT.revSettleManual = () => { if (!G.revival.done) payRevival(G.revival.winners || []); };
+  ACT.revRefresh = () => {
+    const bottom = SQ.ranked(P).filter((p) => p.status !== 'prison').slice(-6).map((p) => p.id);
+    setGame({ revival: { ...G.revival, part: [...prisonIds(), ...bottom] } });
+  };
+
+  // ----- 결승 -----
+  ACT.finalSet = () => {
+    const a = $('#fa').value, b = $('#fb').value;
+    if (a === b) return toast('서로 다른 두 명을 골라 주세요.', 'red');
+    setGame({ final: { ...G.final, a, b } });
+  };
+  ACT.finalBet = () => { setGame({ final: { ...G.final, state: 'bet' }, timerEnd: now() + 60 * 1000 }); SQ.sfx.open(); };
+  ACT.finalPlay = () => { setGame({ final: { ...G.final, state: 'play' }, timerEnd: 0 }); overlay('결승전', `${nm(G.final.a)} VS ${nm(G.final.b)}`, 3000, 'gold-t'); };
+  ACT.finalWin = (side) => {
+    const z = G.final; if (z.state === 'done') return;
+    const winner = z[side];
+    const bets = A.final_bet || {};
+    const items = [];
+    for (const [pid, b] of Object.entries(bets)) {
+      if (pid === z.a || pid === z.b) continue;
+      const n = Math.max(1, Math.min(R.finalBetMax, b.n | 0));
+      items.push({ pid, delta: b.pick === side ? n : -n, reason: '결승 예측 ' + (b.pick === side ? '적중' : '실패') });
+    }
+    changes(items);
+    setGame({ final: { ...z, state: 'done', winner } });
+    SQ.sfx.win();
+    overlay('👑 ' + nm(winner), '소의스플랜 최종 우승!', 6000, 'gold-t');
+  };
+
+  // ----- 데블의 제안 -----
+  ACT.offerOpen = () => {
+    const text = $('#ofText').value.trim(); const cost = Math.max(1, Math.min(3, Number($('#ofCost').value) || 1));
+    if (!text) return;
+    setGame({ offer: { id: SQ.rid(), text, cost, open: true, acc: {} } });
+    $('#tools').close(); SQ.sfx.reveal();
+  };
+  ACT.offerClose = () => G.offer && setGame({ offer: { ...G.offer, open: false } });
+  ACT.offerClear = () => setGame({ offer: null });
+
+  // ----- 피스 관리 -----
+  ACT.adj = (arg) => { const [pid, d] = arg.split('|'); changes([{ pid, delta: Number(d), reason: '교사 조정', force: true }]); };
+  ACT.toPrison = (pid) => changes([{ pid, kind: 'prison', reason: '교사 조정' }]);
+  ACT.revive = (pid) => changes([{ pid, kind: 'revive', reason: '교사 조정' }]);
+  ACT.undo = (grp) => {
+    const es = Object.entries(L).filter(([, e]) => e.grp === grp && !e.undone);
+    if (!es.length) return;
+    const items = es.filter(([, e]) => e.delta).map(([, e]) => ({ pid: e.pid, delta: -e.delta, reason: '거래 되돌리기', force: true }));
+    const u = {}; es.forEach(([k]) => { u['log/' + k + '/undone'] = true; });
+    S.update(u); changes(items);
+  };
+
+  // ----- 설정 -----
+  ACT.applyRoster = async () => {
+    const lines = $('#rosterText').value.split('\n').map((l) => l.trim()).filter(Boolean);
+    if (!lines.length) return;
+    if (!confirm(`학생 ${lines.length}명으로 게임을 새로 시작할까요?\n모든 피스·기록이 초기화됩니다.`)) return;
+    const players = {}; const codes = {};
+    const pool = SQ.shuffle(Array.from({ length: 900 }, (_, i) => String(i + 100)));
+    lines.forEach((l, i) => {
+      const [name, team] = l.split(/[,\t]/).map((x) => (x || '').trim());
+      const id = 'p' + String(i + 1).padStart(2, '0');
+      players[id] = { name: name || id, team: Number(team) || 1, pieces: R.startPieces, status: 'alive', revives: 0, prisonCount: 0 };
+      codes[id] = pool[i];
+    });
+    handled.clear();
+    await S.update({ game: { phase: 'lobby', trading: false, timerEnd: 0 }, players, 'secrets/codes': codes, claims: null, answers: null, inbox: null, log: null, deal: null, notice: null });
+    toast('명단을 적용했어요. 플레이어 카드를 인쇄하세요.', 'green');
+    renderTools();
+  };
+  ACT.resetGame = async () => {
+    if (!confirm('명단은 그대로 두고 피스·진행 상황만 처음으로 되돌릴까요?')) return;
+    const u = { game: { phase: 'lobby', trading: false, timerEnd: 0 }, answers: null, inbox: null, log: null, deal: null, notice: null };
+    for (const id of ids()) u['players/' + id] = { ...P[id], pieces: R.startPieces, status: 'alive', revives: 0, prisonCount: 0 };
+    handled.clear();
+    await S.update(u); toast('처음 상태로 되돌렸어요.');
+  };
+  ACT.printCards = async () => {
+    const codes = (await S.get('secrets/codes')) || {};
+    const url = studentUrl();
+    const cards = Object.entries(P).map(([id, p]) => `
+      <div class="pc"><div class="h">소의<b>스</b>플랜 <span>PLAYER</span></div>
+      <div class="n">${esc(p.name)}</div><div class="t">${esc(p.team)}모둠</div>
+      <div class="c">접속 코드 <strong>${esc(codes[id] || '---')}</strong></div>
+      <div class="u">${esc(url)}</div>
+      <ul><li>시작 피스 ${R.startPieces}개 · 피스는 점수이자 목숨</li><li>피스 0개 → 감옥 (탈출 미션 ${R.prisonNeedFirst}연속 정답)</li><li>부활은 언제나 피스 1개</li><li>코드는 다른 친구에게 보여 주지 마세요</li></ul></div>`).join('');
+    const w = window.open('', '_blank');
+    w.document.write(`<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>플레이어 카드</title><style>
+      body{font-family:'Malgun Gothic',sans-serif;margin:10mm}
+      .wrap{display:grid;grid-template-columns:repeat(3,1fr);gap:6mm}
+      .pc{border:2px solid #111;border-radius:4mm;padding:4mm;break-inside:avoid;height:80mm}
+      .h{font-weight:900;border-bottom:1px solid #999;padding-bottom:2mm}.h b{color:#c0142a}.h span{float:right;font-size:9pt;color:#777}
+      .n{font-size:20pt;font-weight:900;margin-top:3mm}.t{color:#555}.c{margin:3mm 0;font-size:12pt}.c strong{font-size:20pt;letter-spacing:2px}
+      .u{font-size:8pt;color:#555;word-break:break-all}ul{font-size:9pt;padding-left:4mm;margin:2mm 0}
+      </style></head><body><div class="wrap">${cards}</div><script>window.print()<\/script></body></html>`);
+    w.document.close();
+  };
+
+  ACT.tools = (tab) => { if (tab) toolsTab = tab; renderTools(); $('#tools').showModal(); };
+  ACT.tab = (t) => { toolsTab = t; renderTools(); };
+  ACT.closeTools = () => $('#tools').close();
+
+  function studentUrl() {
+    let u = location.href.split('#')[0].replace(/host\.html.*$/, 'index.html');
+    if (S.mode === 'local' && !/local=1/.test(u)) u += (u.includes('?') ? '&' : '?') + 'local=1';
+    return u;
+  }
+
+  document.addEventListener('click', (e) => {
+    const el = e.target.closest('[data-act]'); if (!el) return;
+    const f = ACT[el.dataset.act]; if (f) f(el.dataset.arg, el);
+  });
+
+  // ================= 타이머 =================
+  function tick() {
+    const el = $('#timer');
+    if (!G.timerEnd) { el.textContent = ''; el.className = 'timer'; lastSec = null; return; }
+    const r = Math.max(0, Math.ceil((G.timerEnd - now()) / 1000));
+    el.textContent = `${Math.floor(r / 60)}:${String(r % 60).padStart(2, '0')}`;
+    el.className = 'timer' + (r <= 5 ? ' warn' : '');
+    if (r !== lastSec && r <= 5 && r > 0) SQ.sfx.tick();
+    lastSec = r;
+    if (r === 0 && G.quiz && G.quiz.state === 'open' && ['mm1', 'sideB', 'revival'].includes(G.phase)) ACT.qClose();
+  }
+
+  // ================= 화면 그리기 =================
+  function render(force) {
+    $('#phaseName').textContent = SQ.phaseName(G.phase || 'lobby') + (G.trading ? '  · 🤝 거래 시간' : '');
+    renderStage(); renderBoard(); renderControls(force);
+  }
+
+  function renderBoard() {
+    const list = SQ.ranked(P);
+    const pr = A.prison || {};
+    const rows = list.map((p, i) => {
+      const prison = p.status === 'prison';
+      const st = prison && pr[p.id] ? ` <small class="red-t">${pr[p.id].streak || 0}/${pr[p.id].need || R.prisonNeedFirst}</small>` : '';
+      return `<div class="prow ${prison ? 'prison' : ''} ${flashes[p.id] || ''}">
+        <span class="rk">${prison ? '⛓' : i + 1}</span>
+        <span class="nm">${esc(p.name)} <small>${esc(p.team)}모둠</small><span class="gold-t">${SQ.marks(p)}</span>${st}</span>
+        ${SQ.hex(p.pieces, p.pieces ? '' : 'zero')}</div>`;
+    }).join('');
+    const alive = list.filter((p) => p.status !== 'prison').length;
+    $('#board').innerHTML = `<h3><span>피스 순위</span><span>생존 ${alive} · 감옥 ${list.length - alive}</span></h3>${rows || '<p class="dim">[설정]에서 명단을 적용하세요.</p>'}`;
+  }
+
+  function renderControls(force) {
+    const key = JSON.stringify([G, Object.keys(P).length, SQ.soundOn]);
+    if (!force && key === lastCtlKey) return;
+    lastCtlKey = key;
+    const ph = G.phase || 'lobby';
+    const opts = SQ.PHASES.map((p) => `<option value="${p.id}" ${p.id === ph ? 'selected' : ''}>${p.time} ${p.short}</option>`).join('');
+    const H = PH[ph] || {};
+    $('#controls').innerHTML = `
+      <button data-act="phaseStep" data-arg="-1">◀</button>
+      <select style="width:auto" onchange="this.dataset.v=this.value" id="phaseSel">${opts}</select>
+      <button data-act="phaseStep" data-arg="1">▶</button>
+      <span class="sep"></span>
+      ${H.controls ? H.controls() : ''}
+      <span class="grow"></span>
+      <button class="mini ${G.trading ? 'gold' : ''}" data-act="trading">🤝 거래 ${G.trading ? 'ON' : 'OFF'}</button>
+      <button class="mini" data-act="timer" data-arg="60">⏱1분</button>
+      <button class="mini" data-act="timer" data-arg="180">⏱3분</button>
+      <button class="mini" data-act="timer" data-arg="0">⏱끔</button>
+      <button class="mini" data-act="tools" data-arg="offer">😈 제안</button>
+      <button class="mini" data-act="tools" data-arg="players">⚙ 관리</button>
+      <button class="mini" data-act="sound">${SQ.soundOn ? '🔊' : '🔇'}</button>
+      <button class="mini ghost" data-act="hideCtl" title="H키로 다시 보이기">숨김</button>`;
+    $('#phaseSel').onchange = (e) => enterPhase(e.target.value);
+  }
+
+  function renderStage() {
+    const ph = G.phase || 'lobby';
+    const H = PH[ph] || {};
+    let html = H.stage ? H.stage() : '';
+    if (G.offer) {
+      const acc = Object.keys(G.offer.acc || {}).map(nm);
+      html = `<div class="card" style="border-color:var(--red);margin-bottom:18px">
+        <div class="row"><span class="devil-tag">데블의 제안</span><b style="font-size:1.5rem">${esc(G.offer.text)}</b><span class="badge red">비용 ${G.offer.cost}피스</span>${G.offer.open ? '<span class="badge gold">수락 받는 중</span>' : '<span class="badge">마감</span>'}</div>
+        <div class="dim" style="margin-top:8px">수락: ${acc.length ? esc(acc.join(', ')) : '아직 없음'}</div></div>` + html;
+    }
+    if (G.trading) {
+      const recent = Object.values(L).filter((e) => e.grp && e.delta).sort((a, b) => b.t - a.t).slice(0, 6);
+      html += `<div class="card" style="margin-top:18px"><b>🤝 거래 시간</b> <span class="dim">— 디벗의 [거래] 버튼으로 피스를 주거나(최대 ${R.tradeMax}개) 감옥의 친구를 구원(비용 ${R.rescueCost}개)할 수 있어요. 강요는 반칙!</span>
+        <div class="dim" style="margin-top:6px">${recent.map((e) => `${esc(nm(e.pid))} ${e.delta > 0 ? '+' : ''}${e.delta} (${esc(e.reason)})`).join(' · ') || '아직 거래 없음'}</div></div>`;
+    }
+    $('#stage').innerHTML = html;
+  }
+
+  // ----- 단계별 무대 -----
+  function quizStage(title, sub) {
+    const z = G.quiz;
+    if (!z || z.qi < 0) return `<div class="stage-title">${esc(title)}</div><div class="stage-sub">${sub}</div>`;
+    const q = curQ(); if (!q) return '문제를 찾을 수 없어요.';
+    const ans = ansOf(z.key, z.qi);
+    const part = z.part || [];
+    const answered = Object.keys(ans).length;
+    const show = z.state === 'reveal';
+    const cnt = q.choices.map((_, i) => Object.values(ans).filter((a) => a.c === i).length);
+    const tot = Math.max(1, answered);
+    let minority = -1;
+    if (show && q.type === 'majority') {
+      const used = cnt.map((c, i) => [c, i]).filter(([c]) => c > 0);
+      const mn = Math.min(...used.map(([c]) => c));
+      if (used.length > 1 && !used.every(([c]) => c === mn)) minority = cnt.indexOf(mn);
+    }
+    const ch = q.choices.map((c, i) => {
+      let cls = '';
+      if (show && q.type !== 'majority') cls = i === q.answer ? 'correct' : 'wrong';
+      if (show && q.type === 'majority') cls = i === minority ? 'wrong' : 'correct';
+      return `<div class="choice ${cls}">${esc(c)}${show ? `<span class="cnt">${cnt[i]}명</span>` : ''}<div class="bar" style="width:${show ? (cnt[i] / tot) * 100 : 0}%"></div></div>`;
+    }).join('');
+    const tagline = q.type === 'majority'
+      ? '<span class="badge gold">다수결 문제 · 정답 없음! 소수 쪽이 −1</span>'
+      : (z.key === 'mm1' ? '<span class="badge">정답 문제 · 맞히면 +베팅, 틀리면 −베팅</span>' : '');
+    return `<div class="row"><span class="badge">${esc(title)} ${z.qi + 1} / ${z.qids.length}</span>${q.devil ? '<span class="devil-tag">DEVIL ×2</span>' : ''}${tagline}
+      <span class="grow"></span><span class="dim">제출 ${answered} / ${part.length}</span></div>
+      <div class="q-text">${esc(q.text)}</div><div class="choices">${ch}</div>
+      ${show && q.type === 'majority' && minority < 0 ? '<p class="gold-t" style="font-size:1.3rem">동점! 아무도 잃지 않아요.</p>' : ''}
+      ${z.state === 'closed' ? '<p class="gold-t" style="font-size:1.4rem;margin-top:20px">⏳ 제출 마감 — 정답 공개를 기다리세요</p>' : ''}`;
+  }
+
+  const PH = {
+    lobby: {
+      stage: () => {
+        const total = ids().length; const joined = ids().filter((id) => CL[id]).length;
+        const grid = ids().map((id) => `<span class="badge ${CL[id] ? 'green' : ''}" style="font-size:1rem;padding:6px 12px">${esc(nm(id))}</span>`).join(' ');
+        return `<div style="text-align:center;margin-top:3vh">
+          <div class="logo" style="font-size:6rem">소의<b>스</b><i>플랜</i></div>
+          <div class="stage-sub" style="font-size:1.6rem">피스는 점수이자 목숨이다. 끝까지 살아남아라.</div>
+          <div class="card" style="display:inline-block;margin:10px auto 20px;font-size:1.4rem">디벗 접속 주소<br><b class="gold-t" style="font-size:1.6rem;word-break:break-all">${esc(studentUrl())}</b></div>
+          <div class="big-num">${joined} / ${total}</div><div class="dim">접속한 플레이어</div>
+          <div style="margin-top:20px;line-height:2.4">${grid}</div></div>`;
+      },
+      controls: () => `<span class="dim">학생 접속을 확인한 뒤 ▶ 로 메인매치 1을 시작하세요.</span>`,
+    },
+    mm1: {
+      stage: () => quizStage('히든 매체', `질문을 보고 답을 고르고, 피스 1~3개를 몰래 베팅하세요.<br>정답 문제: 맞히면 +베팅, 틀리면 −베팅 · 다수결 문제: 소수 쪽 −1 · 무응답 −1 · <span class="red-t">DEVIL 문제는 2배</span>`),
+      controls: () => quizControls(),
+    },
+    sideA: {
+      stage: () => {
+        const T = teams(); const done = (G.sideA && G.sideA.done) || {};
+        return `<div class="stage-title">🧊 쌓기나무 데스매치</div>
+          <div class="stage-sub">디벗으로 <b class="gold-t">quoridorgame.com → 큐브 세기 → 대결</b>에서 모둠별 방을 만들어 겨루세요. 모둠 1등은 +${R.sideAReward}피스 (감옥에 있으면 부활만).<br>감옥에 있는 친구는 감옥 미션도 함께 도전할 수 있어요.</div>
+          <div class="grid-cards">${Object.keys(T).sort().map((t) => `<div class="slot ${done[t] ? 'done' : ''}"><div class="rank">${t}모둠</div>${done[t] ? `🏆 ${esc(nm(done[t]))}` : `<span class="dim">${T[t].map((id) => esc(nm(id))).join(', ')}</span>`}</div>`).join('')}</div>`;
+      },
+      controls: () => {
+        const T = teams(); const done = (G.sideA && G.sideA.done) || {};
+        return Object.keys(T).sort().map((t) => done[t] ? `<span class="badge green">${t}모둠 ✓</span>` :
+          `<select id="sa_${t}" style="width:auto"><option value="">${t}모둠 1등</option>${T[t].map((id) => `<option value="${id}">${esc(nm(id))}</option>`).join('')}</select><button class="mini gold" data-act="sideAWin" data-arg="${t}">지급</button>`).join(' ')
+          + ` <a href="${SQ.LINKS.cubes}" target="_blank"><button class="mini">큐브 세기 열기</button></a>`;
+      },
+    },
+    mm2: {
+      stage: () => {
+        const z = G.mm2 || {};
+        if (z.state === 'ready' || !z.state) return `<div class="stage-title">🤫 침묵의 연합</div><div class="stage-sub" style="font-size:1.5rem;line-height:1.8">
+          모두에게 <b class="gold-t">비밀 조각 카드</b>가 한 장씩 갑니다. 조각 3개를 이으면 5단원에서 배운 문장이 완성돼요.<br>
+          <b class="red-t">말하지 말고</b> 카드를 보여 주며 같은 문장의 친구를 찾으세요. 셋이 모이면 문장 순서대로 <b>연합 번호</b>를 입력해 제출!<br>
+          1등 연합 +3 · 2등 +2 · 3등 +1 · 마지막 두 연합과 완성 못 한 사람 −1<br><span class="gold-t">🃏 조커 카드가 한 장 숨어 있다. 조커는 어떤 빈 조각이든 대신할 수 있다…</span></div>`;
+        const tel = Q().telepathy;
+        const teamsArr = z.teams || [];
+        const slots = [];
+        for (let i = 0; i < z.k; i++) {
+          const t = teamsArr[i];
+          slots.push(t ? `<div class="slot done"><div class="rank">${i + 1}등 ${i < 3 ? '+' + R.mm2Reward[i] : (i + 1 >= z.k - 1 ? '−1' : '')}</div><div style="font-size:1.25rem;font-weight:700;margin:6px 0">${esc(tel[t.s].join(' '))}</div><div class="dim">${t.m.map((x) => esc(nm(x)) + (DEAL[x] && DEAL[x].joker ? '🃏' : '')).join(' · ')}</div></div>`
+            : `<div class="slot"><div class="rank dim">${i + 1}등</div><div class="dim" style="font-size:1.5rem">? ? ?</div></div>`);
+        }
+        const left = Object.keys(DEAL).filter((pid) => !teamsArr.some((t) => t.m.includes(pid)));
+        return `<div class="row"><div class="stage-title grow">🤫 침묵의 연합</div><span class="badge">완성 ${teamsArr.length} / ${z.k}</span></div>
+          <div class="grid-cards">${slots.join('')}</div>
+          ${z.state === 'done' ? `<p class="red-t" style="font-size:1.2rem">미완성 −1: ${left.map((x) => esc(nm(x))).join(', ') || '없음'}</p>` : `<p class="dim" style="font-size:1.2rem">아직 연합을 찾지 못한 사람 ${left.length}명</p>`}`;
+      },
+      controls: () => {
+        const z = G.mm2 || {};
+        return `<button class="${z.state === 'ready' ? 'primary' : ''}" data-act="mm2Deal">🃏 조각 카드 나누기</button>
+          <button class="gold" data-act="mm2Settle" ${z.state !== 'open' ? 'disabled' : ''}>마감·정산</button>`;
+      },
+    },
+    sideB: {
+      stage: () => {
+        const z = G.quiz;
+        if (z && z.state === 'end') {
+          const res = G.sideBResult || [];
+          return `<div class="stage-title">🌏 세계 서바이벌 결과</div><table style="font-size:1.3rem">${res.map((r, i) => `<tr><td>${i + 1}</td><td>${esc(nm(r.id))}${isPrison(r.id) ? ' ⛓' : ''}</td><td class="gold-t">${r.cnt} / ${z.qids.length}</td></tr>`).join('')}</table>
+          <p class="dim">상위 ${R.sideBTop}명 +${R.sideAReward} · 감옥에서 전부 맞힌 사람은 부활</p>`;
+        }
+        return quizStage('세계 서바이벌', `6학년 사회 ${R.sideBCount}문항! 상위 ${R.sideBTop}명 +${R.sideAReward}피스.<br><span class="red-t">감옥에 있는 사람은 ${R.sideBCount}문항을 전부 맞혀야 부활</span> · 지금은 거래 시간도 열려 있어요.`);
+      },
+      controls: () => quizControls(),
+    },
+    mm3: {
+      stage: () => {
+        const z = G.mm3 || {}; const h = Q().headlines[z.hi || 0] || {};
+        const head = `<div class="row"><span class="badge">헤드라인 전쟁 · ${(z.round || 0) + 1}라운드</span></div>
+          <div class="card" style="margin:12px 0"><div class="dim">기삿거리</div><div style="font-size:1.6rem;font-weight:700">${esc(h.topic)}</div>
+          <div style="margin-top:10px;font-size:1.4rem">독자: <b class="gold-t">${esc(h.reader)}</b></div></div>`;
+        if (z.state === 'ready') return `<div class="stage-title">📰 헤드라인 전쟁</div><div class="stage-sub" style="line-height:1.8">모둠이 함께 독자를 생각하며 <b>표제와 부제</b>를 지어 디벗으로 제출 → 모두가 익명으로 투표(자기 모둠 제외)<br>투표하면서 우승할 것 같은 모둠에 피스 0~${R.investMax}개 <b class="gold-t">투자</b> · 우승 모둠 전원 +${R.mm3Reward} · 투자 적중하면 건 만큼 더 받고, 빗나가면 잃어요</div>` + head;
+        if (z.state === 'write') {
+          const lt = latestByTeam();
+          return head + `<div class="grid-cards">${Object.keys(teams()).sort().map((t) => `<div class="slot ${lt[t] ? 'done' : ''}"><div class="rank">${t}모둠</div>${lt[t] ? '✅ 제출 완료' : '<span class="dim">작성 중…</span>'}</div>`).join('')}</div>`;
+        }
+        const tally = z.tally || {};
+        const votes = A[mm3Key('vote')] || {};
+        return head + `<div class="row" style="margin-bottom:10px"><span class="dim">투표 ${Object.keys(votes).length}명</span></div>
+          <div class="grid-cards" style="grid-template-columns:repeat(auto-fill,minmax(380px,1fr))">${(z.entries || []).map((e) => `
+          <div class="headline ${(z.winners || []).includes(e.lb) ? 'win' : ''}"><span class="lb">${e.lb}${z.state === 'reveal' ? ` · ${e.team}모둠 · ${tally[e.lb] || 0}표` : ''}</span>
+          <div class="t">${esc(e.title)}</div><div class="s">${esc(e.sub)}</div></div>`).join('')}</div>`;
+      },
+      controls: () => {
+        const z = G.mm3 || {};
+        return `<button class="mini" data-act="mm3Topic" ${z.state !== 'ready' ? 'disabled' : ''}>기삿거리 바꾸기</button>
+          <button class="${z.state === 'ready' ? 'primary' : ''}" data-act="mm3Write" ${z.state !== 'ready' ? 'disabled' : ''}>✍ 작성 시작</button>
+          <button class="${z.state === 'write' ? 'primary' : ''}" data-act="mm3Vote" ${z.state !== 'write' ? 'disabled' : ''}>🗳 투표·투자 시작</button>
+          <button class="${z.state === 'vote' ? 'gold' : ''}" data-act="mm3Reveal" ${z.state !== 'vote' ? 'disabled' : ''}>결과 공개</button>
+          <button data-act="mm3Next" ${z.state !== 'reveal' ? 'disabled' : ''}>다음 라운드</button>`;
+      },
+    },
+    revival: {
+      stage: () => {
+        const z = G.revival || {}; const w = z.winners || [];
+        const part = (z.part || []).map((id) => `<span class="badge ${isPrison(id) ? 'red' : ''}" style="font-size:1.05rem;padding:6px 12px">${w.includes(id) ? '🏆 ' : ''}${esc(nm(id))}${isPrison(id) ? ' ⛓' : ''}</span>`).join(' ');
+        const intro = `<div class="stage-title">🔥 패자부활전</div><div class="stage-sub">감옥의 모든 사람 + 생존자 하위 6명 참가. 선착순 ${R.revivalWinners}명: 감옥이면 <b>피스 1개로 부활</b>, 생존자면 +${R.revivalReward}</div>
+          <div style="line-height:2.4;margin-bottom:16px">${part}</div>`;
+        if (z.mode === 'manual') return intro + `<div class="card" style="font-size:1.4rem">디벗으로 <b class="gold-t">quoridorgame.com → 신의 시험</b>(3×3 마방진)을 풀고, 완성한 화면을 선생님께 보여 주세요!</div>`;
+        if (G.quiz && G.quiz.state === 'end') return intro;
+        return intro + quizStage('수학 서바이벌', `6학년 수학 ${R.revivalCount}문항 — 많이 맞히고 빨리 푼 순서로 ${R.revivalWinners}명`);
+      },
+      controls: () => {
+        const z = G.revival || {};
+        const mode = `<button class="mini ${z.mode !== 'manual' ? 'sel' : ''}" data-act="revMode" data-arg="app">앱 수학</button><button class="mini ${z.mode === 'manual' ? 'sel' : ''}" data-act="revMode" data-arg="manual">신의 시험</button><button class="mini" data-act="revRefresh">참가자 다시 뽑기</button><span class="sep"></span>`;
+        if (z.mode === 'manual') {
+          return mode + (z.part || []).map((id) => `<button class="mini ${(z.winners || []).includes(id) ? 'sel' : ''}" data-act="revPick" data-arg="${id}">${esc(nm(id))}</button>`).join('')
+            + ` <button class="gold" data-act="revSettleManual" ${z.done ? 'disabled' : ''}>정산</button> <a href="${SQ.LINKS.godsTest}" target="_blank"><button class="mini">신의 시험 열기</button></a>`;
+        }
+        return mode + (z.done ? '<span class="badge green">정산 완료</span>' : quizControls());
+      },
+    },
+    final: {
+      stage: () => {
+        const z = G.final || {};
+        const bets = A.final_bet || {};
+        const ca = Object.values(bets).filter((b) => b.pick === 'a').length, cb = Object.values(bets).filter((b) => b.pick === 'b').length;
+        const side = (k, c) => `<div class="card" style="flex:1;text-align:center;${z.winner === z[k] ? 'border-color:var(--gold)' : ''}"><div class="dim">${k === 'a' ? 'A' : 'B'}</div><div style="font-size:3rem;font-weight:900">${esc(nm(z[k]))}</div>${SQ.hex(P[z[k]] ? P[z[k]].pieces : 0, 'big')}<div class="dim" style="margin-top:8px">예측 ${c}명</div></div>`;
+        return `<div class="stage-title">⚔ 결승 · 벽바둑</div><div class="stage-sub">피스 상위 2명의 1:1 대결. 나머지는 디벗으로 승자를 예측하고 피스 1~${R.finalBetMax}개를 걸어요 (적중하면 건 만큼 더, 빗나가면 잃음)</div>
+          <div class="row" style="align-items:stretch">${side('a', ca)}<div style="align-self:center;font-size:3rem;font-weight:900" class="red-t">VS</div>${side('b', cb)}</div>
+          ${z.state === 'play' ? `<p style="text-align:center;font-size:1.3rem;margin-top:20px">quoridorgame.com 벽바둑 → 2인 로컬 대전 · 자기 구역이 더 넓은 사람이 승리</p>` : ''}
+          ${z.state === 'done' ? `<div style="text-align:center;font-size:3rem;margin-top:20px" class="gold-t">👑 ${esc(nm(z.winner))} 우승!</div>` : ''}`;
+      },
+      controls: () => {
+        const z = G.final || {};
+        const al = SQ.ranked(P).filter((p) => p.status !== 'prison');
+        const sel = (id, v) => `<select id="${id}" style="width:auto">${al.map((p) => `<option value="${p.id}" ${p.id === v ? 'selected' : ''}>${esc(p.name)} (${p.pieces})</option>`).join('')}</select>`;
+        return `${z.state === 'ready' ? `${sel('fa', z.a)} ${sel('fb', z.b)} <button class="mini" data-act="finalSet">결승 진출자 변경</button>` : ''}
+          <button class="${z.state === 'ready' ? 'primary' : ''}" data-act="finalBet" ${z.state !== 'ready' ? 'disabled' : ''}>예측 베팅 시작</button>
+          <button class="${z.state === 'bet' ? 'primary' : ''}" data-act="finalPlay" ${z.state !== 'bet' ? 'disabled' : ''}>대결 시작</button>
+          <a href="${SQ.LINKS.wallGo}" target="_blank"><button class="mini">벽바둑 열기</button></a>
+          <button class="gold" data-act="finalWin" data-arg="a" ${z.state !== 'play' ? 'disabled' : ''}>A 승리</button>
+          <button class="gold" data-act="finalWin" data-arg="b" ${z.state !== 'play' ? 'disabled' : ''}>B 승리</button>`;
+      },
+    },
+    awards: {
+      stage: () => {
+        const list = SQ.ranked(P); const champ = G.final && G.final.winner;
+        const others = list.filter((p) => p.id !== champ);
+        const ordered = champ && P[champ] ? [{ id: champ, ...P[champ] }, ...others] : list;
+        const alive = list.filter((p) => p.status !== 'prison').length;
+        return `<div style="text-align:center"><div class="stage-sub">소의스플랜 최종 결과</div>
+          ${champ ? `<div style="font-size:4.5rem;font-weight:900" class="gold-t">👑 ${esc(nm(champ))}</div>` : ''}
+          <div class="dim" style="font-size:1.3rem">생존자 ${alive}명 / ${list.length}명</div></div>
+          <div class="grid-cards" style="margin-top:18px">${ordered.slice(0, 10).map((p, i) => `<div class="slot ${i < 3 ? 'done' : ''}"><div class="rank">${i + 1}위</div><b style="font-size:1.4rem">${esc(p.name)}</b> ${SQ.hex(p.pieces, p.pieces ? '' : 'zero')}<span class="gold-t">${SQ.marks(p)}</span></div>`).join('')}</div>
+          <div class="card" style="margin-top:20px;font-size:1.2rem;line-height:1.9"><b class="gold-t">오늘 지킨 5단원 핵심</b><br>
+          · 문자 언어는 기록이 남아 다시 확인할 수 있고, 음성 언어는 목소리의 크기·높낮이로 느낌을 전해요.<br>
+          · 인쇄 매체는 글·그림·사진, 음성 매체는 소리·음악, 영상 매체는 영상·자막·소리를 함께 써요.<br>
+          · 글을 쓸 때는 독자의 관심과 수준을 생각해 내용과 표현을 골라요.<br>
+          · 기사문은 표제·부제·전문·본문으로 이루어지고, 사실을 객관적이고 간결하게 전해요.</div>`;
+      },
+      controls: () => `<span class="dim">수고했어요!</span>`,
+    },
+  };
+
+  function quizControls() {
+    const z = G.quiz; if (!z) return '';
+    const last = z.qi + 1 >= z.qids.length;
+    const st = z.state;
+    return `<span class="badge">${z.qi + 1} / ${z.qids.length}</span>
+      <button class="${st === 'ready' || st === 'reveal' ? 'primary' : ''}" data-act="qOpen" ${(st === 'open' || st === 'closed' || st === 'end' || last && st !== 'ready') ? 'disabled' : ''}>${z.qi < 0 ? '첫 문제' : '다음 문제'}</button>
+      <button data-act="qClose" ${st !== 'open' ? 'disabled' : ''}>마감</button>
+      <button class="${st === 'closed' ? 'gold' : ''}" data-act="qReveal" ${(st !== 'open' && st !== 'closed') ? 'disabled' : ''}>정답 공개</button>
+      ${z.key !== 'mm1' ? `<button class="${last && st === 'reveal' ? 'gold' : ''}" data-act="qEnd" ${(st === 'end' || z.qi < 0) ? 'disabled' : ''}>결과 정산</button>` : ''}`;
+  }
+
+  // ----- 관리 창 -----
+  function renderTools() {
+    const b = $('#toolsBody');
+    if (toolsTab === 'players') {
+      b.innerHTML = `<table><tr><th>이름</th><th>모둠</th><th>피스</th><th>상태</th><th>접속</th><th></th></tr>${SQ.ranked(P).map((p) => `
+        <tr><td>${esc(p.name)}<span class="gold-t">${SQ.marks(p)}</span></td><td>${esc(p.team)}</td><td>${p.pieces}</td>
+        <td>${p.status === 'prison' ? `<span class="red-t">감옥 (${p.prisonCount}회)</span>` : '생존'}</td><td>${CL[p.id] ? '✅' : ''}</td>
+        <td><button class="mini" data-act="adj" data-arg="${p.id}|-1">−1</button> <button class="mini" data-act="adj" data-arg="${p.id}|1">+1</button>
+        ${p.status === 'prison' ? `<button class="mini" data-act="revive" data-arg="${p.id}">부활</button>` : `<button class="mini" data-act="toPrison" data-arg="${p.id}">감옥</button>`}</td></tr>`).join('')}</table>`;
+    } else if (toolsTab === 'log') {
+      const es = Object.entries(L).sort((a, b) => b[1].t - a[1].t).slice(0, 200);
+      const seen = new Set();
+      b.innerHTML = `<div class="log"><table>${es.map(([, e]) => {
+        let undo = '';
+        if (e.grp && !seen.has(e.grp)) { seen.add(e.grp); undo = e.undone ? '<span class="dim">되돌림</span>' : `<button class="mini" data-act="undo" data-arg="${e.grp}">되돌리기</button>`; }
+        return `<tr><td class="dim">${new Date(e.t).toLocaleTimeString('ko-KR')}</td><td>${esc(nm(e.pid))}</td><td class="${e.delta > 0 ? 'green-t' : e.delta < 0 ? 'red-t' : ''}">${e.kind === 'revive' ? '부활' : e.kind === 'prison' ? '감옥' : (e.delta > 0 ? '+' : '') + e.delta}</td><td>→ ${e.after}</td><td>${esc(e.reason)}</td><td>${undo}</td></tr>`;
+      }).join('')}</table></div>`;
+    } else if (toolsTab === 'offer') {
+      b.innerHTML = `<div class="col"><p class="dim">돌발 이벤트! 수락한 학생은 즉시 비용을 내고, 보상은 [피스 관리]에서 직접 주면 됩니다.</p>
+        <input id="ofText" placeholder="예) 1피스를 내면, 다음 문제를 맞힐 때 +3을 더 준다" value="1피스를 내면, 다음 문제를 맞힐 때 +3을 더 준다">
+        <label class="row">비용 <input id="ofCost" type="number" min="1" max="3" value="1" style="width:80px"></label>
+        <div class="row"><button class="primary" data-act="offerOpen">제안 띄우기</button><button data-act="offerClose">수락 마감</button><button data-act="offerClear">제안 지우기</button></div>
+        ${G.offer ? `<p>수락한 사람: ${Object.keys(G.offer.acc || {}).map((x) => esc(nm(x))).join(', ') || '없음'}</p>` : ''}</div>`;
+    } else {
+      const lines = Object.keys(P).length ? Object.values(P).map((p) => `${p.name}, ${p.team}`).join('\n') : (window.SQ_ROSTER || '').trim();
+      b.innerHTML = `<div class="col">
+        <p>학생 접속 주소: <b class="gold-t">${esc(studentUrl())}</b> <span class="badge">${S.mode === 'firebase' ? '온라인 연동' : '로컬 모드 — 같은 컴퓨터 탭끼리만 연동'}</span></p>
+        <label>명단 (한 줄에 "이름, 모둠번호")<textarea id="rosterText" rows="10">${esc(lines)}</textarea></label>
+        <div class="row"><button class="primary" data-act="applyRoster">명단 적용 · 새 게임</button>
+        <button data-act="printCards">🖨 플레이어 카드 인쇄</button>
+        <button data-act="resetGame">진행만 처음으로</button></div>
+        <p class="dim">단축키: H = 아래 조작 막대 숨기기/보이기</p></div>`;
+    }
+  }
+
+  boot();
+})();
