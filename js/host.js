@@ -548,9 +548,9 @@
   ACT.closeTools = () => $('#tools').close();
 
   function studentUrl() {
-    let u = location.href.split('#')[0].replace(/host\.html.*$/, 'index.html');
-    if (S.mode === 'local' && !/local=1/.test(u)) u += (u.includes('?') ? '&' : '?') + 'local=1';
-    return u;
+    // host.html, host(확장자 없는 주소) 어느 쪽으로 열어도 같은 폴더의 학생 주소를 보여 줌
+    const dir = location.origin + location.pathname.replace(/[^/]*$/, '');
+    return S.mode === 'local' ? dir + 'index.html?local=1' : dir;
   }
 
   document.addEventListener('click', (e) => {
