@@ -219,8 +219,38 @@
     setGame({ quiz: { ...z, state: 'reveal', settled: { ...(z.settled || {}), [z.qi]: true } }, timerEnd: 0 });
     SQ.sfx.reveal();
   };
+  // 마감한 문제를 다시 열기 (이미 낸 답은 그대로, 시간만 새로)
+  ACT.qReopen = () => {
+    const z = G.quiz; if (!z || z.qi < 0 || !['closed', 'reveal'].includes(z.state)) return;
+    if (z.key === 'mm1' && (z.settled || {})[z.qi]) return toast('히든 매체는 정답 공개 때 이미 정산되어 다시 열 수 없어요.', 'red');
+    setGame({ quiz: { ...z, state: 'open', openAt: now() }, timerEnd: now() + QUIZ[z.key].time * 1000 });
+    toast('문제를 다시 열었어요.', 'green'); SQ.sfx.open();
+  };
+  // 세계 서바이벌을 실수로 [결과 정산]했을 때: 정산을 취소하고 이어서 풀기
+  ACT.qUnend = () => {
+    const z = G.quiz; if (!z || z.state !== 'end' || z.key !== 'sideB') return;
+    if (!confirm('세계 서바이벌 정산을 취소하고 이어서 풀까요?\n정산 때 받은 +2와 부활이 취소됩니다.')) return;
+    const u = {}; const ps = {};
+    const es = Object.entries(L).filter(([, e]) => !e.undone && String(e.reason || '').startsWith('세계 서바이벌'));
+    for (const [k, e] of es) {
+      const p = ps[e.pid] || (P[e.pid] ? { ...P[e.pid] } : null); if (!p) continue;
+      const before = p.pieces;
+      if (e.kind === 'revive') { p.status = 'prison'; p.pieces = 0; p.revives = Math.max(0, (p.revives || 0) - 1); }
+      else { p.pieces = Math.max(0, p.pieces - (e.delta || 0)); if (p.pieces === 0) p.status = 'prison'; }
+      ps[e.pid] = p;
+      u['log/' + k + '/undone'] = true;
+      u['log/' + SQ.rid()] = { t: now(), pid: e.pid, delta: p.pieces - before, reason: '세계 서바이벌 정산 취소', after: p.pieces, kind: e.kind === 'revive' ? 'prison' : 'delta' };
+    }
+    for (const [pid, p] of Object.entries(ps)) { u['players/' + pid] = p; P[pid] = p; }
+    u['game/quiz'] = { ...z, state: 'reveal' }; u['game/sideBResult'] = null;
+    G.quiz = u['game/quiz'];
+    S.update(u);
+    toast(`정산 취소: ${Object.keys(ps).length}명 되돌림. [다음 문제]로 이어서 하세요.`, 'green');
+  };
   ACT.qEnd = () => {
     const z = G.quiz; if (!z) return;
+    const left = z.qids.length - (z.qi + 1);
+    if ((left > 0 || z.state === 'open') && !confirm(`아직 ${left > 0 ? left + '문항이 남았어요' : '이 문제가 열려 있어요'}. 지금 결과를 정산하고 끝낼까요?`)) return;
     if (z.key === 'sideB') settleSideB();
     if (z.key === 'revival') settleRevivalApp();
     setGame({ quiz: { ...G.quiz, state: 'end' }, timerEnd: 0 });
@@ -1008,7 +1038,9 @@
       <button class="${st === 'ready' || st === 'reveal' ? 'primary' : ''}" data-act="qOpen" ${(st === 'open' || st === 'closed' || st === 'end' || last && st !== 'ready') ? 'disabled' : ''}>${z.qi < 0 ? '첫 문제' : '다음 문제'}</button>
       <button data-act="qClose" ${st !== 'open' ? 'disabled' : ''}>마감</button>
       <button class="${st === 'closed' ? 'gold' : ''}" data-act="qReveal" ${(st !== 'open' && st !== 'closed') ? 'disabled' : ''}>정답 공개</button>
-      ${z.key !== 'mm1' ? `<button class="${last && st === 'reveal' ? 'gold' : ''}" data-act="qEnd" ${(st === 'end' || z.qi < 0) ? 'disabled' : ''}>결과 정산</button>` : ''}`;
+      <button class="mini" data-act="qReopen" ${(st !== 'closed' && st !== 'reveal') || (z.key === 'mm1' && (z.settled || {})[z.qi]) ? 'disabled' : ''}>↺ 다시 열기</button>
+      ${z.key !== 'mm1' ? `<button class="${last && st === 'reveal' ? 'gold' : ''}" data-act="qEnd" ${(st === 'end' || z.qi < 0) ? 'disabled' : ''}>결과 정산</button>` : ''}
+      ${z.key === 'sideB' && st === 'end' ? `<button class="primary" data-act="qUnend">↩ 정산 취소 · 이어서 풀기</button>` : ''}`;
   }
 
   // ----- 관리 창 -----
