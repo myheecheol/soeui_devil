@@ -600,6 +600,36 @@
   ACT.adj = (arg) => { const [pid, d] = arg.split('|'); changes([{ pid, delta: Number(d), reason: '교사 조정', force: true }]); };
   ACT.toPrison = (pid) => changes([{ pid, kind: 'prison', reason: '교사 조정' }]);
   ACT.revive = (pid) => changes([{ pid, kind: 'revive', reason: '교사 조정' }]);
+  // ----- 데블의 세금: 생존자 전원에게서 일괄 징수 -----
+  function taxSuggest() { // 생존자 하위 3명이 감옥에 갈 만큼
+    const al = aliveIds().map((id) => P[id].pieces).sort((a, b) => a - b);
+    return al.length ? al[Math.min(2, al.length - 1)] : 1;
+  }
+  function taxPreview(n) {
+    n = Math.max(1, Number(n) | 0);
+    const out = aliveIds().filter((id) => P[id].pieces <= n);
+    const rest = aliveIds().filter((id) => P[id].pieces > n).map((id) => P[id].pieces - n);
+    return `<p style="margin:4px 0">감옥행 <b class="red-t">${out.length}명</b>${out.length ? ': ' + out.map((id) => esc(nm(id)) + `(${P[id].pieces})`).join(', ') : ''}<br>
+      <span class="dim">남는 사람 ${rest.length}명 · 피스 ${rest.length ? Math.min(...rest) + '~' + Math.max(...rest) : '-'}개</span></p>`;
+  }
+  window.__taxPreview = taxPreview;
+  function taxApply(items, label) {
+    if (!items.length) return;
+    const goPrison = items.filter((it) => P[it.pid].pieces + it.delta <= 0).length;
+    if (!confirm(`${label}\n${items.length}명에게서 걷고, ${goPrison}명이 감옥에 갑니다. 진행할까요?`)) return;
+    changes(items, 'tax' + SQ.rid());
+    $('#tools').close();
+    SQ.sfx.prison();
+    overlay('💀 데블의 세금', `${label} · 감옥행 ${goPrison}명`, 4000, 'red-t');
+  }
+  ACT.taxRun = () => {
+    const n = Math.max(1, Number($('#taxN').value) | 0);
+    taxApply(aliveIds().map((pid) => ({ pid, delta: -n, reason: `데블의 세금 −${n}` })), `생존자 모두 피스 ${n}개 납부`);
+  };
+  ACT.taxHalf = () => {
+    taxApply(aliveIds().map((pid) => ({ pid, delta: -(P[pid].pieces - Math.floor(P[pid].pieces / 2)), reason: '데블의 세금 (절반)' })), '생존자 모두 피스 절반 납부');
+  };
+
   ACT.undo = (grp) => {
     const es = Object.entries(L).filter(([, e]) => e.grp === grp && !e.undone);
     if (!es.length) return;
@@ -1003,7 +1033,12 @@
         <input id="ofText" placeholder="예) 1피스를 내면, 다음 문제를 맞힐 때 +3을 더 준다" value="1피스를 내면, 다음 문제를 맞힐 때 +3을 더 준다">
         <label class="row">비용 <input id="ofCost" type="number" min="1" max="3" value="1" style="width:80px"></label>
         <div class="row"><button class="primary" data-act="offerOpen">제안 띄우기</button><button data-act="offerClose">수락 마감</button><button data-act="offerClear">제안 지우기</button></div>
-        ${G.offer ? `<p>수락한 사람: ${Object.keys(G.offer.acc || {}).map((x) => esc(nm(x))).join(', ') || '없음'}</p>` : ''}</div>`;
+        ${G.offer ? `<p>수락한 사람: ${Object.keys(G.offer.acc || {}).map((x) => esc(nm(x))).join(', ') || '없음'}</p>` : ''}</div>
+        <div class="card col" style="margin-top:16px;border-color:var(--red)"><b class="red-t" style="font-size:1.2rem">💀 데블의 세금</b>
+        <p class="dim" style="margin:0">살아 있는 모든 사람에게서 피스를 한꺼번에 걷습니다. 감옥에 있는 사람은 제외. 0개가 되면 감옥행. [기록]에서 한 번에 되돌릴 수 있어요.</p>
+        <label class="row">한 사람당 <input id="taxN" type="number" min="1" max="99" value="${taxSuggest()}" style="width:90px" oninput="document.getElementById('taxPv').innerHTML=window.__taxPreview(this.value)"> 개</label>
+        <div id="taxPv">${taxPreview(taxSuggest())}</div>
+        <div class="row"><button class="primary" data-act="taxRun">모두에게서 걷기</button><button data-act="taxHalf">모두 절반으로 (내림)</button></div></div>`;
     } else {
       const lines = Object.keys(P).length ? Object.values(P).map((p) => `${p.name}, ${p.team}`).join('\n') : (window.SQ_ROSTER || '').trim();
       b.innerHTML = `<div class="col">
