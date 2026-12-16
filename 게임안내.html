@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>소의스플랜 게임 안내</title>
+<style>
+  :root { --red: #c0142a; --gold: #b8892a; --ink: #15151a; --soft: #f6f4f0; }
+  * { box-sizing: border-box; }
+  body { font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; max-width: 980px; margin: 0 auto; padding: 28px 20px 60px; color: var(--ink); line-height: 1.65; font-size: 17px; background: #fff; }
+  header { text-align: center; padding: 26px 0 18px; border-bottom: 4px solid var(--ink); margin-bottom: 26px; }
+  .logo { font-size: 3rem; font-weight: 900; letter-spacing: -1px; }
+  .logo b { color: var(--red); } .logo i { font-style: normal; color: var(--gold); }
+  .motto { font-size: 1.15rem; color: #444; margin-top: 4px; }
+  h2 { font-size: 1.4rem; margin: 40px 0 14px; padding-left: 12px; border-left: 8px solid var(--red); }
+  h3 { margin: 0 0 6px; font-size: 1.15rem; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+  .box { border: 2px solid #ddd; border-radius: 12px; padding: 14px 16px; background: #fff; break-inside: avoid; }
+  .box.red { border-color: var(--red); background: #fff5f6; }
+  .box.gold { border-color: var(--gold); background: #fffaf0; }
+  .tl { display: grid; grid-template-columns: 70px 1fr auto; gap: 0 14px; align-items: center; padding: 10px 14px; border-bottom: 1px solid #e3e3e3; }
+  .tl:nth-child(odd) { background: var(--soft); }
+  .tl .t { font-weight: 800; color: var(--red); font-variant-numeric: tabular-nums; }
+  .tl .n { font-weight: 700; }
+  .tl .n small { display: block; font-weight: 400; color: #555; }
+  .tl .r { font-size: .92rem; color: #333; text-align: right; }
+  .tag { display: inline-block; font-size: .78rem; font-weight: 700; padding: 1px 8px; border-radius: 99px; margin-right: 6px; vertical-align: 2px; }
+  .tag.main { background: var(--red); color: #fff; } .tag.side { background: var(--gold); color: #fff; } .tag.etc { background: #444; color: #fff; }
+  .game { border: 2px solid #ddd; border-radius: 14px; margin: 16px 0; overflow: hidden; break-inside: avoid; }
+  .game > .hd { background: var(--ink); color: #fff; padding: 10px 16px; display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .game > .hd b { font-size: 1.2rem; } .game > .hd span { color: #f3d58c; font-size: .95rem; }
+  .game > .bd { padding: 12px 18px; display: grid; grid-template-columns: 1fr 1fr; gap: 6px 24px; }
+  .game .k { font-weight: 800; color: var(--red); font-size: .9rem; margin-top: 4px; }
+  .game ol, .game ul { margin: 2px 0 6px; padding-left: 20px; }
+  .game .full { grid-column: 1 / -1; }
+  .prize { background: #fffaf0; border: 1px dashed var(--gold); border-radius: 8px; padding: 6px 10px; }
+  ul.tight { margin: 4px 0; padding-left: 20px; }
+  .warn { color: var(--red); font-weight: 700; }
+  table { border-collapse: collapse; width: 100%; }
+  td, th { border: 1px solid #ccc; padding: 6px 10px; text-align: left; vertical-align: top; }
+  th { background: var(--soft); white-space: nowrap; }
+  .teacher { background: var(--soft); border-radius: 12px; padding: 4px 18px 12px; margin-top: 40px; font-size: .95rem; }
+  footer { margin-top: 30px; text-align: center; color: #888; font-size: .85rem; }
+  @media (max-width: 700px) { .game > .bd { grid-template-columns: 1fr; } .tl { grid-template-columns: 56px 1fr; } .tl .r { grid-column: 2; text-align: left; } }
+  @media print {
+    body { font-size: 12.5px; padding: 0 6px; max-width: none; }
+    header { padding: 6px 0 10px; } .logo { font-size: 2.2rem; }
+    h2 { margin: 18px 0 8px; font-size: 1.15rem; }
+    .teacher, h2.page { break-before: page; }
+    .game, .box { break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">소의<b>스</b><i>플랜</i></div>
+  <div class="motto">피스는 점수이자 목숨이다. 끝까지 살아남아라.</div>
+  <div style="color:#666;margin-top:6px">6학년 2학기 국어 5단원 「언어와 소통」 · 120분</div>
+</header>
+
+<h2>1. 게임 순서</h2>
+<div>
+  <div class="tl"><span class="t">0:00</span><span class="n"><span class="tag etc">시작</span>오프닝 · 접속<small>디벗으로 접속하고 피스 5개를 받아요</small></span><span class="r">모두 피스 5개</span></div>
+  <div class="tl"><span class="t">0:10</span><span class="n"><span class="tag main">메인 1</span>히든 매체<small>개인 · 매체 퀴즈 12문항 + 비밀 베팅</small></span><span class="r">맞히면 +베팅 / 틀리면 −베팅</span></div>
+  <div class="tl"><span class="t">0:25</span><span class="n"><span class="tag side">사이드 A</span>쌓기나무 세기<small>개인전 · 모둠 안에서 1등 가리기</small></span><span class="r">모둠 1등 +2</span></div>
+  <div class="tl"><span class="t">0:35</span><span class="n"><span class="tag main">메인 2</span>침묵의 연합<small>말없이 같은 문장 조각을 가진 친구 찾기</small></span><span class="r">1·2·3등 +3·+2·+1</span></div>
+  <div class="tl"><span class="t">0:50</span><span class="n"><span class="tag side">사이드 B</span>세계 서바이벌 + 거래 시간<small>사회 퀴즈 8문항 · 피스 주고받기 · 구원</small></span><span class="r">상위 5명 +2</span></div>
+  <div class="tl"><span class="t">1:00</span><span class="n"><span class="tag main">메인 3</span>헤드라인 전쟁<small>모둠 · 기사 표제와 부제 짓기 + 투표 + 투자</small></span><span class="r">우승 모둠 +2</span></div>
+  <div class="tl"><span class="t">1:25</span><span class="n"><span class="tag side">부활전</span>패자부활전 · 마방진<small>감옥의 모든 사람 + 생존자 하위 6명</small></span><span class="r">3명: 부활 또는 +2</span></div>
+  <div class="tl"><span class="t">1:35</span><span class="n"><span class="tag main">결승</span>울타리 땅따먹기<small>피스 1·2위의 1:1 대결 · 나머지는 승자 예측</small></span><span class="r">우승자 탄생</span></div>
+  <div class="tl"><span class="t">1:52</span><span class="n"><span class="tag etc">끝</span>시상 · 정리<small>최종 순위와 생존자 발표</small></span><span class="r"></span></div>
+</div>
+
+<h2>2. 꼭 알아야 할 규칙</h2>
+<div class="grid">
+  <div class="box gold"><h3>🔶 피스</h3>
+    <ul class="tight"><li>모두 <b>5개</b>로 시작해요.</li><li>피스는 <b>점수이자 목숨</b>이에요.</li><li>베팅·투자·거래에 피스를 써요.</li><li>최종 순위는 피스가 많은 순서예요. 같으면 부활을 덜 한 사람이 위예요.</li></ul></div>
+  <div class="box red"><h3>⛓ 감옥</h3>
+    <ul class="tight"><li>피스가 <b>0개</b>가 되면 감옥에 들어가요.</li><li>감옥에서는 베팅·투자·거래를 할 수 없고, 보상도 받지 못해요.</li><li>대신 디벗에 <b>감옥 미션</b>이 떠요.</li><li class="warn">완전히 탈락하는 사람은 없어요!</li></ul></div>
+  <div class="box"><h3>✦ 부활하는 3가지 방법</h3>
+    <ol style="margin:4px 0;padding-left:20px"><li><b>감옥 미션</b>: 어려운 주관식 문제를 <b>5문제 연속</b> 맞히기 (두 번째 감옥부터 7연속). 한 문제에 40초, 틀리면 처음부터 + 30초 잠금</li>
+    <li><b>구원</b>: 친구가 피스 2개를 내 주면 부활 (1개는 몸값으로 사라짐)</li>
+    <li><b>게임에서 부활</b>: 쌓기나무 모둠 1등, 세계 서바이벌 8문항 전부 정답, 패자부활전 3등 안</li></ol>
+    <p style="margin:4px 0">부활하면 피스는 <b>언제나 1개</b>이고, 이름 옆에 ✦ 표식이 붙어요.</p></div>
+  <div class="box"><h3>🤝 거래 시간</h3>
+    <ul class="tight"><li>선생님이 거래 시간을 열면 디벗에 <b>[거래 · 구원]</b> 버튼이 생겨요.</li><li>친구에게 피스를 한 번에 <b>최대 2개</b> 줄 수 있어요. 나는 최소 1개를 남겨야 해요.</li><li>모든 거래는 TV에 공개돼요.</li><li class="warn">강요·협박은 반칙! 선생님이 되돌려요.</li></ul></div>
+  <div class="box red"><h3>😈 데블의 제안 · 💀 데블의 세금</h3>
+    <ul class="tight"><li><b>데블의 제안</b>: 갑자기 "피스를 내면 ○○을 주겠다"는 제안이 와요. 받을지 말지는 내 선택이에요.</li>
+    <li><b>데블의 세금</b>: 언제든 데블이 <b>살아 있는 모든 사람</b>에게서 피스를 똑같이 걷어 갈 수 있어요. 피스가 적으면 감옥에 갈 수도 있어요!</li></ul></div>
+  <div class="box"><h3>📱 디벗 접속</h3>
+    <ol style="margin:4px 0;padding-left:20px"><li>TV에 보이는 주소로 접속해요.</li><li>내 이름을 눌러요.</li><li>플레이어 카드의 <b>접속 코드 3자리</b>를 입력해요.</li></ol>
+    <p style="margin:4px 0">새로고침하거나 기기를 바꿔도 이름과 같은 코드로 다시 들어오면 돼요.</p></div>
+</div>
+
+<h2 class="page">3. 게임 방법</h2>
+
+<div class="game"><div class="hd"><b>메인매치 1 · 히든 매체</b><span>개인 · 12문항 · 문제당 25초</span></div><div class="bd">
+  <div><div class="k">방법</div><ol><li>TV에 매체에 관한 문제가 나와요.</li><li>디벗에서 답을 고르고, 피스 <b>1~3개</b>를 몰래 걸어요.</li><li>[제출]을 눌러요. 마감 전에는 바꿀 수 있어요.</li></ol></div>
+  <div><div class="k">문제 종류</div><ul><li><b>정답 문제</b>: 맞히면 건 만큼 +, 틀리면 건 만큼 −</li><li><b>다수결 문제</b>: 정답이 없어요. <b>적은 쪽을 고른 사람이 −1</b> (똑같으면 아무도 안 잃음)</li><li><b class="warn">DEVIL 문제</b>: 결과가 2배!</li></ul></div>
+  <div class="full prize">⚠ 아무것도 내지 않으면 무조건 −1. 친구들이 어떻게 생각할지도 읽어야 해요.</div>
+</div></div>
+
+<div class="game"><div class="hd"><b>사이드매치 A · 쌓기나무 세기</b><span>개인전 · 6문제 · 4분</span></div><div class="bd">
+  <div><div class="k">방법</div><ol><li>디벗에 쌓기나무 그림이 나와요.</li><li>쌓기나무가 <b>모두 몇 개</b>인지 세어 숫자를 입력해요.</li><li>보이지 않는 <b>아래쪽 쌓기나무</b>도 세야 해요. 빈 칸 아래에는 없어요.</li></ol></div>
+  <div><div class="k">주의</div><ul><li>한 번 낸 답은 고칠 수 없어요.</li><li>많이 맞힌 사람 → 같으면 <b>빨리 끝낸 사람</b>이 모둠 1등</li><li>정답은 마감 뒤에 디벗에 공개돼요.</li></ul></div>
+  <div class="full prize">🏆 모둠 1등 <b>+2피스</b> · 감옥에 있는 사람도 참가할 수 있고, 1등이면 부활!</div>
+</div></div>
+
+<div class="game"><div class="hd"><b>메인매치 2 · 침묵의 연합</b><span>즉석 3인 연합 · 7분 · 말하기 금지</span></div><div class="bd">
+  <div><div class="k">방법</div><ol><li>디벗에 <b>비밀 조각 카드</b>와 <b>연합 번호</b>(두 자리)가 나와요.</li><li>조각 3개를 이으면 5단원에서 배운 문장이 돼요.</li><li><b>말하지 말고</b> 카드를 보여 주며 같은 문장의 친구를 찾아요.</li><li>셋이 모이면 <b>문장 순서대로</b> 세 사람의 연합 번호를 입력해 제출해요.</li></ol></div>
+  <div><div class="k">비밀</div><ul><li>🃏 <b>조커</b>가 한 명 숨어 있어요. 조커는 어떤 문장의 빈 조각이든 대신할 수 있어요.</li><li>조커가 들어간 연합 때문에 자리를 뺏기면? 연합을 잃어요.</li><li>이미 연합을 완성한 친구는 다시 쓸 수 없어요.</li></ul></div>
+  <div class="full prize">🏆 1등 연합 <b>+3</b> · 2등 <b>+2</b> · 3등 <b>+1</b> · 마지막 두 연합과 연합을 못 만든 사람 <b class="warn">−1</b></div>
+</div></div>
+
+<div class="game"><div class="hd"><b>사이드매치 B · 세계 서바이벌 + 거래 시간</b><span>개인 · 사회 8문항 · 문제당 20초</span></div><div class="bd">
+  <div><div class="k">방법</div><ol><li>6학년 사회(세계 여러 나라, 지구촌 평화와 통일) 문제를 풀어요.</li><li>디벗에서 답을 골라 제출해요. 베팅은 없어요.</li></ol></div>
+  <div><div class="k">거래 시간</div><ul><li>이 시간에는 거래가 열려 있어요.</li><li>감옥의 친구를 구원할 마지막 기회일 수도 있어요.</li></ul></div>
+  <div class="full prize">🏆 많이 맞힌 <b>상위 5명 +2</b> (동점 포함) · 감옥에 있는 사람은 <b>8문항을 전부</b> 맞히면 부활</div>
+</div></div>
+
+<div class="game"><div class="hd"><b>메인매치 3 · 헤드라인 전쟁</b><span>모둠 · 2라운드 · 작성 4분, 투표 90초</span></div><div class="bd">
+  <div><div class="k">방법</div><ol><li>TV에 <b>기삿거리</b>와 <b>독자</b>가 나와요.</li><li>모둠이 함께 그 독자가 읽고 싶어질 <b>표제와 부제</b>를 지어 디벗으로 제출해요. 마지막에 낸 것이 올라가요.</li><li>이름을 가린 제목들이 공개되면, 가장 매력적인 제목에 <b>투표</b>해요. 우리 모둠에는 투표할 수 없어요.</li></ol></div>
+  <div><div class="k">투자</div><ul><li>투표하면서 우승할 것 같은 제목에 피스 <b>0~2개</b>를 투자할 수 있어요. 우리 모둠에도 가능해요.</li><li>맞히면 건 만큼 더 받고, 빗나가면 잃어요.</li><li>감옥에 있는 사람은 모둠을 돕고 투표만 할 수 있어요.</li></ul></div>
+  <div class="full prize">🏆 가장 많은 표를 받은 모둠 전원 <b>+2</b> · 좋은 제목의 비결: 독자의 관심 · 핵심을 짧게 · 사실에 맞게</div>
+</div></div>
+
+<div class="game"><div class="hd"><b>패자부활전 · 마방진</b><span>감옥의 모든 사람 + 생존자 하위 6명 · 5분</span></div><div class="bd">
+  <div><div class="k">방법</div><ol><li>디벗에 3×3 마방진이 나와요.</li><li>빈칸을 누르고 아래 숫자를 눌러 채워요.</li><li><b>가로·세로·대각선</b> 세 수의 합이 모두 같아지면 완성!</li></ol></div>
+  <div><div class="k">문제</div><ul><li>1번: 1~9, 합 15 (힌트 많음)</li><li>2번: 1~9, 합 15</li><li>3번: 2~10, 합 18</li><li>오른쪽·아래 숫자는 그 줄의 합이에요.</li></ul></div>
+  <div class="full prize">🏆 많이 푼 사람 → 같으면 빨리 푼 사람 순으로 <b>3명</b>: 감옥이면 <b>부활</b>, 살아 있으면 <b>+2</b> <span style="color:#666">(선생님이 수학 퀴즈 5문항으로 바꿀 수도 있어요)</span></div>
+</div></div>
+
+<div class="game"><div class="hd"><b>결승 · 울타리 땅따먹기</b><span>피스 1·2위의 1:1 대결 · TV에서 직접 조작</span></div><div class="bd">
+  <div><div class="k">결승 진출자</div><ol><li>7×7 판에 각자 말 2개로 시작하고, 번갈아 1개씩 2개를 더 놓아요.</li><li>내 차례: 내 말 하나를 가로·세로로 <b>0~2칸</b> 움직이고, 도착한 칸의 한 변에 <b>울타리</b>를 세워요.</li><li>말은 울타리와 다른 말을 지나갈 수 없어요.</li><li>모든 구역이 한 사람의 말만 품게 되면 끝! <b>내 말만 있는 구역의 칸 수</b>가 더 많은 사람이 우승.</li></ol></div>
+  <div><div class="k">나머지 친구들</div><ul><li>대결 전 60초 동안 누가 이길지 <b>예측</b>하고 피스 <b>1~2개</b>를 걸어요.</li><li>맞히면 건 만큼 더 받고, 틀리면 잃어요.</li><li>대결 중에는 디벗에서 판을 실시간으로 볼 수 있어요.</li></ul></div>
+  <div class="full prize">👑 결승 승자 = <b>소의스플랜 우승</b> · 조작: 내 말 → 초록 칸(제자리면 그 말을 한 번 더) → 흰 막대(울타리 자리)</div>
+</div></div>
+
+<h2>4. 자주 묻는 질문</h2>
+<table>
+  <tr><th>일부러 감옥에 가면?</th><td>손해예요. 부활해도 피스는 1개뿐이고, 감옥에 있는 동안은 보상·베팅·거래를 할 수 없어요. 두 번째부터는 탈출 문제도 7연속으로 늘어나요.</td></tr>
+  <tr><th>감옥 미션 문제는?</th><td>사회·수학·국어 섞인 주관식이에요. 띄어쓰기와 대소문자는 상관없어요. 같은 문제는 다시 나오지 않아요.</td></tr>
+  <tr><th>디벗이 꺼졌어요</th><td>다시 접속해 이름과 같은 코드를 넣으면 이어서 할 수 있어요. 같은 디벗으로 다시 들어오면 감옥 미션 연속 기록도 남아 있어요.</td></tr>
+  <tr><th>피스를 빌려 달래요</th><td>주는 건 자유지만, 강요나 약속을 빌미로 한 협박은 반칙이에요. 선생님이 되돌려요.</td></tr>
+  <tr><th>동점이면?</th><td>최종 순위는 피스 → 부활 횟수가 적은 순이에요. 결승 진출자가 동점이면 선생님이 정해요.</td></tr>
+</table>
+
+<div class="teacher">
+  <h2 style="margin-top:18px">선생님 메모 · 버튼 순서</h2>
+  <table>
+    <tr><th>메인 1</th><td>[첫 문제] → 25초 자동 마감 → [정답 공개] → [다음 문제] … 12문항</td></tr>
+    <tr><th>사이드 A</th><td>[🧊 게임 시작] (4분) → [마감] → [모둠 1등 자동 지급]</td></tr>
+    <tr><th>💀 세금</th><td>😈 제안 → 데블의 세금 → 숫자 입력(감옥행 미리보기) → [모두에게서 걷기]. 잘못하면 ⚙ 관리 → 기록 → 되돌리기</td></tr>
+    <tr><th>메인 2</th><td>[조각 카드 나누기] (7분) → [마감·정산]</td></tr>
+    <tr><th>사이드 B</th><td>들어가면 거래 자동 ON → [첫 문제] → 20초 → [정답 공개] … 8문항 → [결과 정산]</td></tr>
+    <tr><th>메인 3</th><td>[작성 시작] (4분) → [투표·투자 시작] (90초) → [결과 공개] → [다음 라운드]</td></tr>
+    <tr><th>부활전</th><td>[마방진] 선택 → [🔢 마방진 시작] (5분) → [상위 3명 정산]</td></tr>
+    <tr><th>결승</th><td>[예측 베팅 시작] (60초) → [대결 시작] → TV에서 대결 → [OOO 우승 확정]</td></tr>
+  </table>
+  <p>자세한 대사는 <b>진행대본.html</b>, 규칙 숫자는 <b>js/common.js</b>의 <code>SQ.RULES</code>에서 바꿀 수 있어요. 조작 막대는 키보드 <b>H</b>로 숨기거나 보일 수 있어요.</p>
+</div>
+
+<footer>소의스플랜 · 서울소의초등학교 6학년</footer>
+</body>
+</html>
