@@ -2,36 +2,45 @@
   "rules": {
     ".read": false,
     ".write": false,
-    "game":    { ".read": "auth != null", ".write": "auth.token.email === 'TEACHER_EMAIL'" },
-    "players": { ".read": "auth != null", ".write": "auth.token.email === 'TEACHER_EMAIL'" },
-    "deal":    { ".read": "auth != null", ".write": "auth.token.email === 'TEACHER_EMAIL'" },
-    "log":     { ".read": "auth != null", ".write": "auth.token.email === 'TEACHER_EMAIL'" },
-    "secrets": { ".read": "auth.token.email === 'TEACHER_EMAIL'", ".write": "auth.token.email === 'TEACHER_EMAIL'" },
-    "notice": {
-      ".write": "auth.token.email === 'TEACHER_EMAIL'",
-      "$pid": { ".read": "auth != null" }
-    },
-    "claims": {
-      ".read": "auth.token.email === 'TEACHER_EMAIL'",
-      ".write": "auth.token.email === 'TEACHER_EMAIL'",
-      "$pid": {
-        ".write": "auth != null && newData.child('uid').val() === auth.uid && newData.child('code').val() === root.child('secrets/codes/' + $pid).val()"
+    "teachers": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid && auth.token.firebase.sign_in_provider === 'password'"
       }
     },
-    "answers": {
-      ".read": "auth != null",
-      ".write": "auth.token.email === 'TEACHER_EMAIL'",
-      "$key": {
-        "$pid": {
-          ".write": "auth != null && root.child('claims/' + $pid + '/uid').val() === auth.uid"
+    "classes": {
+      "$c": {
+        ".write": "auth != null && data.child('meta/owner').val() === auth.uid",
+        "meta": {
+          ".read": "auth != null",
+          ".write": "auth != null && auth.token.firebase.sign_in_provider === 'password' && (!data.exists() || data.child('owner').val() === auth.uid) && newData.child('owner').val() === auth.uid"
+        },
+        "game":    { ".read": "auth != null" },
+        "players": { ".read": "auth != null" },
+        "deal":    { ".read": "auth != null" },
+        "log":     { ".read": "auth != null" },
+        "secrets": { ".read": "auth != null && root.child('classes/' + $c + '/meta/owner').val() === auth.uid" },
+        "notice":  { "$pid": { ".read": "auth != null" } },
+        "claims": {
+          ".read": "auth != null && root.child('classes/' + $c + '/meta/owner').val() === auth.uid",
+          "$pid": {
+            ".write": "auth != null && newData.child('uid').val() === auth.uid && newData.child('code').val() === root.child('classes/' + $c + '/secrets/codes/' + $pid).val()"
+          }
+        },
+        "answers": {
+          ".read": "auth != null",
+          "$key": {
+            "$pid": {
+              ".write": "auth != null && root.child('classes/' + $c + '/claims/' + $pid + '/uid').val() === auth.uid"
+            }
+          }
+        },
+        "inbox": {
+          ".read": "auth != null && root.child('classes/' + $c + '/meta/owner').val() === auth.uid",
+          "$id": {
+            ".write": "auth != null && !data.exists() && root.child('classes/' + $c + '/claims/' + newData.child('pid').val() + '/uid').val() === auth.uid"
+          }
         }
-      }
-    },
-    "inbox": {
-      ".read": "auth.token.email === 'TEACHER_EMAIL'",
-      ".write": "auth.token.email === 'TEACHER_EMAIL'",
-      "$id": {
-        ".write": "auth != null && !data.exists() && root.child('claims/' + newData.child('pid').val() + '/uid').val() === auth.uid"
       }
     }
   }

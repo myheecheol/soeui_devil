@@ -20,6 +20,8 @@
     else o[last] = JSON.parse(JSON.stringify(val));
   }
   function clone(v) { return v === undefined ? null : JSON.parse(JSON.stringify(v)); }
+  // 클래스 접두어: '/로 시작하는 경로'는 절대 경로, 나머지는 현재 클래스(classes/{코드}/) 아래
+  const Base = { useClass(c) { this.cls = c || null; this.base = c ? 'classes/' + c + '/' : ''; }, p(path) { path = String(path); return path[0] === '/' ? path.slice(1) : (this.base || '') + path; } };
   function rid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
 
   class LocalSync {
@@ -32,6 +34,8 @@
       window.addEventListener('storage', (e) => { if (e.key === this.KEY) this._emit(); });
     }
     async init() { return true; }
+    async teacherLogin() {}
+    isTeacher() { return true; }
     _load() { try { return JSON.parse(localStorage.getItem(this.KEY)) || {}; } catch (e) { return {}; } }
     _save(s) {
       localStorage.setItem(this.KEY, JSON.stringify(s));
@@ -46,6 +50,7 @@
       }
     }
     on(path, cb) {
+      path = this.p(path);
       const sub = { path, cb, last: undefined };
       this.subs.push(sub);
       setTimeout(() => {
@@ -54,9 +59,9 @@
       }, 0);
       return () => { this.subs = this.subs.filter((x) => x !== sub); };
     }
-    async get(path) { return clone(getAt(this._load(), path)); }
-    async set(path, val) { const s = this._load(); setAt(s, path, val); this._save(s); }
-    async update(obj) { const s = this._load(); for (const [p, v] of Object.entries(obj)) setAt(s, p, v); this._save(s); }
+    async get(path) { return clone(getAt(this._load(), this.p(path))); }
+    async set(path, val) { const s = this._load(); setAt(s, this.p(path), val); this._save(s); }
+    async update(obj) { const s = this._load(); for (const [p, v] of Object.entries(obj)) setAt(s, this.p(p), v); this._save(s); }
     async push(path, val) { const id = rid(); await this.set(path + '/' + id, val); return id; }
     now() { return Date.now(); }
     uid() {
@@ -80,7 +85,7 @@
     }
     const denied = /permission/i.test((e && (e.code || e.message)) || '');
     el.textContent = denied
-      ? '⚠ 저장이 거부되었습니다 (권한 없음)\n교사 화면이라면: Firebase 규칙의 교사 이메일이 로그인한 이메일과 똑같은지(소문자) 확인하세요.\n(눌러서 닫기)'
+      ? '⚠ 저장이 거부되었습니다 (권한 없음)\n교사 화면이라면: 이 클래스를 만든 선생님 계정으로 로그인했는지, Firebase 규칙을 새 버전으로 바꿨는지 확인하세요.\n(눌러서 닫기)'
       : '⚠ 저장하지 못했습니다: ' + ((e && e.message) || e) + '\n(눌러서 닫기)';
   }
 
@@ -99,14 +104,16 @@
       return true;
     }
     async teacherLogin(email, pw) { await this.auth.signInWithEmailAndPassword(email, pw); }
+    async teacherSignup(email, pw) { await this.auth.createUserWithEmailAndPassword(email, pw); }
+    async logout() { await this.auth.signOut(); }
     isTeacher() { const u = this.auth.currentUser; return !!(u && !u.isAnonymous); }
     on(path, cb) {
-      const ref = this.db.ref(path);
+      const ref = this.db.ref(this.p(path));
       const h = (s) => cb(s.val());
       ref.on('value', h);
       return () => ref.off('value', h);
     }
-    async get(path) { return (await this.db.ref(path).get()).val(); }
+    async get(path) { return (await this.db.ref(this.p(path)).get()).val(); }
     // 저장이 거부되면(규칙의 교사 이메일 불일치 등) 화면에 빨간 안내를 띄움
     _w(p, what) {
       return p.catch((e) => {
@@ -114,15 +121,17 @@
         throw e;
       });
     }
-    set(path, v, quiet) { const p = this.db.ref(path).set(v === undefined ? null : v); return quiet ? p : this._w(p, path); }
-    update(obj) { return this._w(this.db.ref().update(obj), Object.keys(obj)[0] || ''); }
-    async push(path, v) { const r = this.db.ref(path).push(); await this._w(r.set(v), path); return r.key; }
+    set(path, v, quiet) { const p = this.db.ref(this.p(path)).set(v === undefined ? null : v); return quiet ? p : this._w(p, path); }
+    update(obj) { const o = {}; for (const [k, v] of Object.entries(obj)) o[this.p(k)] = v; return this._w(this.db.ref().update(o), Object.keys(obj)[0] || ''); }
+    async push(path, v) { const r = this.db.ref(this.p(path)).push(); await this._w(r.set(v), path); return r.key; }
     now() { return Date.now() + this.offset; }
     uid() { return this.auth.currentUser ? this.auth.currentUser.uid : null; }
   }
 
   window.SQ = window.SQ || {};
   window.SQ.rid = rid;
+  Object.assign(LocalSync.prototype, Base);
+  Object.assign(FirebaseSync.prototype, Base);
   window.SQ.createSync = function () {
     const cfg = window.SQ_FIREBASE_CONFIG;
     const forceLocal = /[?&]local=1/.test(location.search);

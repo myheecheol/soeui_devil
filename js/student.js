@@ -20,15 +20,47 @@
   const now = () => S.now();
   const meP = () => (me && P[me]) || null;
   const isPrison = () => meP() && meP().status === 'prison';
+  const meKey = () => 'sq_me_' + ((CLS && CLS.code) || '');
 
   // ================= 시작 · 로그인 =================
   async function boot() {
     try { await S.init(); } catch (e) { $('#main').innerHTML = `<div class="card red-t">연결 실패: ${esc(e.message)}<br>인터넷 연결을 확인하고 새로고침하세요.</div>`; return; }
+    const fromUrl = (new URLSearchParams(location.search).get('c') || '').toUpperCase();
+    const saved = localStorage.getItem('sq_class') || '';
+    for (const c of [fromUrl, saved]) {
+      if (!c) continue;
+      const meta = await S.get('/classes/' + c + '/meta').catch(() => null);
+      if (meta) return enterClass(c, meta);
+      if (c === fromUrl) classMsg = '주소의 클래스를 찾을 수 없어요. 선생님께 클래스 코드를 물어보세요.';
+    }
+    classForm();
+  }
+  let CLS = null, classMsg = '';
+  function classForm() {
+    $('#main').innerHTML = `<div class="card col" style="text-align:center"><div class="logo" style="font-size:2.2rem">소의<b>스</b><i>플랜</i></div>
+      <h2 style="margin:6px 0 0">클래스 코드</h2><p class="dim" style="margin:0">선생님 화면이나 플레이어 카드에 있는 6자리 코드를 입력하세요.</p>
+      <input id="clsCode" maxlength="6" autocapitalize="characters" autocomplete="off" placeholder="예: K7Q2MX" style="font-size:1.8rem;text-align:center;letter-spacing:4px;text-transform:uppercase">
+      <button class="primary" id="clsBtn" style="font-size:1.2rem">들어가기</button><div id="clsErr" class="red-t">${esc(classMsg)}</div></div>`;
+    const go = async () => {
+      const c = $('#clsCode').value.trim().toUpperCase();
+      if (c.length !== 6) { $('#clsErr').textContent = '코드 6자리를 입력하세요.'; return; }
+      const meta = await S.get('/classes/' + c + '/meta').catch(() => null);
+      if (!meta) { $('#clsErr').textContent = '없는 클래스 코드예요. 다시 확인하세요.'; return; }
+      enterClass(c, meta);
+    };
+    $('#clsBtn').onclick = go; $('#clsCode').onkeydown = (e) => { if (e.key === 'Enter') go(); };
+  }
+  function enterClass(c, meta) {
+    CLS = { code: c, name: meta.name };
+    S.useClass(c); localStorage.setItem('sq_class', c);
+    const q = new URLSearchParams(location.search); q.set('c', c);
+    history.replaceState(null, '', location.pathname + '?' + q);
+    $('#main').innerHTML = '<p class="dim">불러오는 중…</p>';
     S.on('players', (v) => { P = v || {}; afterData(); });
     S.on('game', (v) => { G = v || {}; afterData(); });
     S.on('answers', (v) => { A = v || {}; afterData(); });
     S.on('deal', (v) => { DEAL = v || {}; afterData(); });
-    me = store.getItem('sq_me');
+    me = store.getItem(meKey());
     if (me) listenMine();
     setInterval(tick, 250);
   }
@@ -43,7 +75,7 @@
   }
 
   function afterData() {
-    if (me && Object.keys(P).length && !P[me]) { me = null; store.removeItem('sq_me'); }
+    if (me && Object.keys(P).length && !P[me]) { me = null; store.removeItem(meKey()); }
     const p = meP();
     if (p) {
       if (lastPieces !== null && p.pieces !== lastPieces && p.status === lastStatus) (p.pieces > lastPieces ? SQ.sfx.gain : SQ.sfx.loss)();
@@ -65,7 +97,7 @@
         if (String(real) !== code) throw new Error('code');
       }
       await S.set('claims/' + pid, { uid: S.uid(), code, t: now() }, true); // 틀린 코드는 규칙이 거부함 → 빨간 안내 없이 처리
-      me = pid; store.setItem('sq_me', pid); listenMine(); lastKey = '';
+      me = pid; store.setItem(meKey(), pid); listenMine(); lastKey = '';
       SQ.sfx.open(); afterData();
     } catch (e) {
       $('#lgErr').textContent = '코드가 맞지 않아요. 플레이어 카드를 다시 확인하세요.';
@@ -157,10 +189,11 @@
   V.login = () => {
     const byTeam = {};
     for (const [id, p] of Object.entries(P)) (byTeam[p.team] = byTeam[p.team] || []).push([id, p]);
-    if (!Object.keys(P).length) return `<div class="card"><h2>잠시만요!</h2><p class="dim">선생님이 아직 게임을 준비하고 있어요.</p></div>`;
-    return `<div class="card"><h2>플레이어 접속</h2><p class="dim">내 이름을 누르고, 플레이어 카드의 <b>접속 코드 3자리</b>를 입력하세요.</p>
+    if (!Object.keys(P).length) return `<div class="card"><h2>잠시만요!</h2><p class="dim">선생님이 아직 명단을 등록하고 있어요. (${esc(CLS ? CLS.name : "")})</p><button class="mini" data-act="switchClass">다른 클래스로</button></div>`;
+    return `<div class="card"><h2>플레이어 접속 <small class="dim" style="font-size:.9rem">· ${esc(CLS ? CLS.name : '')}</small></h2><p class="dim">내 이름을 누르고, 플레이어 카드의 <b>접속 코드 3자리</b>를 입력하세요.</p>
       ${Object.keys(byTeam).sort().map((t) => `<h3 style="margin-top:12px">${esc(t)}모둠</h3><div class="name-grid">${byTeam[t].map(([id, p]) => `<button data-act="pickName" data-arg="${id}">${esc(p.name)}</button>`).join('')}</div>`).join('')}
-      <div id="codeBox" class="col hidden" style="margin-top:16px"><b id="codeWho"></b><input id="code" inputmode="numeric" maxlength="3" placeholder="접속 코드 3자리"><button class="primary" data-act="doLogin">입장</button><div id="lgErr" class="red-t"></div></div></div>`;
+      <div id="codeBox" class="col hidden" style="margin-top:16px"><b id="codeWho"></b><input id="code" inputmode="numeric" maxlength="3" placeholder="접속 코드 3자리"><button class="primary" data-act="doLogin">입장</button><div id="lgErr" class="red-t"></div></div>
+      <p style="text-align:right;margin:14px 0 0"><button class="mini" data-act="switchClass">다른 클래스로</button></p></div>`;
   };
   V.lobby = () => `<div class="card" style="text-align:center"><div class="logo" style="font-size:2.4rem">소의<b>스</b><i>플랜</i></div>
       <p style="font-size:1.2rem">입장 완료! 선생님 화면을 보세요.</p>${SQ.hex(meP().pieces, 'big')}<p class="dim">시작 피스</p></div>
@@ -497,7 +530,7 @@
   // ================= 감옥 미션 =================
   const prison = (() => {
     let mounted = false; let st = null; let busy = false;
-    const KEY = () => 'sq_prison_' + me;
+    const KEY = () => 'sq_prison_' + ((CLS && CLS.code) || '') + '_' + me;
     const need = () => ((meP().prisonCount || 1) >= 2 ? R.prisonNeedAgain : R.prisonNeedFirst);
     const load = () => { try { return JSON.parse(localStorage.getItem(KEY())) || {}; } catch (e) { return {}; } };
     const save = () => localStorage.setItem(KEY(), JSON.stringify(st));
@@ -583,6 +616,7 @@
   const ACT = {
     pickName: (id) => { pendingName = id; $('#codeBox').classList.remove('hidden'); $('#codeWho').textContent = P[id].name + ' 님의 접속 코드'; $('#code').value = ''; $('#code').focus(); $('#code').onkeydown = (e) => { if (e.key === 'Enter') login(pendingName); }; },
     doLogin: () => pendingName && login(pendingName),
+    switchClass: () => { localStorage.removeItem('sq_class'); location.href = location.pathname + (S.mode === 'local' ? '?local=1' : ''); },
     closeOverlay: () => { $('#overlay').innerHTML = ''; },
     choose: (i) => { pick.c = Number(i); render(); },
     bet: (n) => { pick.bet = Number(n); render(); },

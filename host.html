@@ -11,6 +11,7 @@
   <header class="host-head">
     <div class="logo">소의<b>스</b><i>플랜</i></div>
     <div class="phase grow" id="phaseName">-</div>
+    <button class="mini" id="classBadge" title="클래스 바꾸기" style="display:none"></button>
     <span class="badge" id="modeBadge"></span>
     <div class="timer" id="timer"></div>
   </header>
@@ -37,13 +38,16 @@
 <div id="login" class="overlay hidden">
   <div class="card col" style="width:360px">
     <h2>교사 로그인</h2>
-    <p class="dim">Firebase에 만든 교사 계정으로 로그인하세요.</p>
+    <p class="dim">처음이면 이메일과 비밀번호(6자 이상)를 정하고 [교사 계정 만들기]를 누르세요.</p>
     <input id="lgEmail" type="email" placeholder="이메일" autocomplete="username">
     <input id="lgPw" type="password" placeholder="비밀번호" autocomplete="current-password">
     <button class="primary" id="lgBtn">로그인</button>
+    <button id="lgSignup">교사 계정 만들기</button>
     <div id="lgErr" class="red-t"></div>
   </div>
 </div>
+<div id="classPick" class="overlay hidden" style="overflow:auto"></div>
+<div id="rosterPage" class="overlay hidden" style="overflow:auto;place-items:start center;padding:3vh 0"></div>
 
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>

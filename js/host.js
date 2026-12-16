@@ -22,12 +22,100 @@
     await S.init({ teacher: true });
     if (S.mode === 'firebase' && !S.isTeacher()) {
       $('#login').classList.remove('hidden');
-      $('#lgBtn').onclick = async () => {
-        try { await S.teacherLogin($('#lgEmail').value.trim(), $('#lgPw').value); $('#login').classList.add('hidden'); start(); }
-        catch (e) { $('#lgErr').textContent = '로그인 실패: ' + e.message; }
+      const go = async (fn, label) => {
+        const email = $('#lgEmail').value.trim(), pw = $('#lgPw').value;
+        if (!email || !pw) { $('#lgErr').textContent = '이메일과 비밀번호를 입력하세요.'; return; }
+        try { await fn(email, pw); $('#login').classList.add('hidden'); pickClass(); }
+        catch (e) { $('#lgErr').textContent = label + ' 실패: ' + authMsg(e); }
       };
+      $('#lgBtn').onclick = () => go((e, p) => S.teacherLogin(e, p), '로그인');
+      $('#lgSignup').onclick = () => go((e, p) => S.teacherSignup(e, p), '계정 만들기');
+      $('#lgPw').onkeydown = (e) => { if (e.key === 'Enter') $('#lgBtn').click(); };
       return;
     }
+    pickClass();
+  }
+  function authMsg(e) {
+    const c = (e && e.code) || '';
+    return ({ 'auth/invalid-credential': '이메일 또는 비밀번호가 맞지 않아요.', 'auth/wrong-password': '비밀번호가 맞지 않아요.', 'auth/user-not-found': '없는 계정이에요. [교사 계정 만들기]를 누르세요.',
+      'auth/email-already-in-use': '이미 있는 계정이에요. [로그인]을 누르세요.', 'auth/weak-password': '비밀번호는 6자 이상이어야 해요.', 'auth/invalid-email': '이메일 형식이 아니에요.' })[c] || (e && e.message) || String(e);
+  }
+
+  // ================= 클래스 고르기 · 만들기 =================
+  const myUid = () => (S.mode === 'firebase' ? S.uid() : 'local-teacher');
+  const urlClass = () => (new URLSearchParams(location.search).get('c') || '').toUpperCase();
+  function setUrlClass(c) {
+    const q = new URLSearchParams(location.search);
+    if (c) q.set('c', c); else q.delete('c');
+    history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : ''));
+  }
+  function newCode() {
+    const A2 = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // 헷갈리는 0·O·1·I 제외
+    let s = ''; for (let i = 0; i < 6; i++) s += A2[Math.floor(Math.random() * A2.length)];
+    return s;
+  }
+  let CLS = null; // { code, name }
+  async function pickClass() {
+    const c = urlClass();
+    if (c) {
+      const meta = await S.get('/classes/' + c + '/meta').catch(() => null);
+      if (meta && meta.owner === myUid()) return enterClass(c, meta);
+      if (meta) toast('다른 선생님의 클래스예요. 내 클래스를 고르세요.', 'red');
+      setUrlClass('');
+    }
+    showClassPick();
+  }
+  async function showClassPick(msg) {
+    const box = $('#classPick'); box.classList.remove('hidden');
+    const mine = (await S.get('/teachers/' + myUid() + '/classes').catch(() => null)) || {};
+    const list = Object.entries(mine).sort((a, b) => (b[1].t || 0) - (a[1].t || 0));
+    box.innerHTML = `<div class="card col" style="width:min(560px,92vw)">
+      <h2 style="margin:0">내 클래스</h2>
+      ${list.length ? `<div class="col">${list.map(([code, m]) => `<div class="row" style="gap:8px"><button class="grow" style="text-align:left;font-size:1.1rem" data-cls="${code}"><b>${esc(m.name)}</b> <span class="dim">· 코드 ${code}</span></button><button class="mini" data-clsdel="${code}" title="목록에서 지우기">✕</button></div>`).join('')}</div>` : '<p class="dim">아직 만든 클래스가 없어요.</p>'}
+      <hr style="width:100%;border-color:#333">
+      <b>새 클래스 만들기</b>
+      <input id="ncName" placeholder="클래스 이름 (예: 6학년 2반)" maxlength="30">
+      <button class="primary" id="ncBtn">만들기</button>
+      <div id="ncErr" class="red-t">${msg ? esc(msg) : ''}</div>
+      ${S.mode === 'firebase' ? '<button class="mini" id="lgOut" style="align-self:flex-end">로그아웃</button>' : ''}</div>`;
+    box.querySelectorAll('[data-cls]').forEach((b) => { b.onclick = async () => {
+      const code = b.dataset.cls; const meta = await S.get('/classes/' + code + '/meta').catch(() => null);
+      if (!meta) return showClassPick('이 클래스를 찾을 수 없어요.');
+      enterClass(code, meta);
+    }; });
+    box.querySelectorAll('[data-clsdel]').forEach((b) => { b.onclick = async () => {
+      if (!confirm(`'${mine[b.dataset.clsdel].name}'을(를) 내 목록에서 지울까요?\n(게임 기록은 남지만 다시 열 수 없게 됩니다)`)) return;
+      await S.set('/teachers/' + myUid() + '/classes/' + b.dataset.clsdel, null); showClassPick();
+    }; });
+    $('#ncBtn').onclick = createClass;
+    $('#ncName').onkeydown = (e) => { if (e.key === 'Enter') createClass(); };
+    if ($('#lgOut')) $('#lgOut').onclick = async () => { await S.logout(); location.reload(); };
+  }
+  async function createClass() {
+    const name = $('#ncName').value.trim();
+    if (!name) { $('#ncErr').textContent = '클래스 이름을 쓰세요.'; return; }
+    $('#ncBtn').disabled = true;
+    try {
+      let code = '';
+      for (let i = 0; i < 8; i++) { const c = newCode(); if (!(await S.get('/classes/' + c + '/meta'))) { code = c; break; } }
+      if (!code) throw new Error('코드를 만들지 못했어요. 다시 눌러 주세요.');
+      const meta = { owner: myUid(), name, createdAt: now() };
+      await S.set('/classes/' + code + '/meta', meta, true);
+      await S.set('/teachers/' + myUid() + '/classes/' + code, { name, t: now() }, true);
+      enterClass(code, meta);
+    } catch (e) {
+      $('#ncBtn').disabled = false;
+      $('#ncErr').textContent = /permission/i.test(e.code || e.message || '') ? '만들 권한이 없어요. Firebase 규칙을 새 버전(설치방법.md)으로 바꿨는지 확인하세요.' : '실패: ' + (e.message || e);
+    }
+  }
+  function enterClass(code, meta) {
+    CLS = { code, name: meta.name };
+    S.useClass(code); setUrlClass(code);
+    $('#classPick').classList.add('hidden');
+    const cb = $('#classBadge'); cb.style.display = ''; cb.textContent = `${meta.name} · ${code}`;
+    cb.onclick = () => { if (confirm('다른 클래스로 바꿀까요? (지금 클래스의 진행 상황은 그대로 저장돼요)')) { setUrlClass(''); location.reload(); } };
+    document.title = `${meta.name} · 소의스플랜`;
+    S.set('/teachers/' + myUid() + '/classes/' + code + '/t', now(), true).catch(() => {});
     start();
   }
 
@@ -42,6 +130,7 @@
         }
       }
       if (pendingBox) { const b = pendingBox; pendingBox = null; processInbox(b); }
+      if (!Object.keys(P).length && !RE) openRoster();
       render();
     });
     S.on('answers', (v) => { A = v || {}; renderStage(); renderBoard(); });
@@ -836,23 +925,95 @@
   };
 
   // ----- 설정 -----
-  ACT.applyRoster = async () => {
-    const lines = $('#rosterText').value.split('\n').map((l) => l.trim()).filter(Boolean);
-    if (!lines.length) return;
-    if (!confirm(`학생 ${lines.length}명으로 게임을 새로 시작할까요?\n모든 피스·기록이 초기화됩니다.`)) return;
+  // ----- 명단 등록 화면 (클래스마다) -----
+  let RE = null; // [{ name, team }]
+  const reTeams = () => Math.max(1, Math.min(8, Number(($('#reT') || {}).value) || 6));
+  function openRoster() {
+    RE = Object.keys(P).length ? ids().map((id) => ({ name: P[id].name, team: P[id].team })) : [];
+    renderRoster(); $('#tools').open && $('#tools').close();
+  }
+  function reSummary() {
+    const cnt = {}; RE.forEach((r) => { cnt[r.team] = (cnt[r.team] || 0) + 1; });
+    const empty = RE.filter((r) => !String(r.name).trim()).length;
+    return `총 <b class="gold-t">${RE.length}명</b> · ${Object.keys(cnt).sort((a, b) => a - b).map((t) => `${t}모둠 ${cnt[t]}명`).join(' · ') || '-'}${empty ? ` · <span class="red-t">이름 빈칸 ${empty}개</span>` : ''}`;
+  }
+  function renderRoster() {
+    const box = $('#rosterPage'); box.classList.remove('hidden');
+    const has = Object.keys(P).length;
+    const T = Number(box.dataset.t) || 6;
+    const teamOpts = (v) => Array.from({ length: 8 }, (_, i) => `<option value="${i + 1}" ${Number(v) === i + 1 ? 'selected' : ''}>${i + 1}모둠</option>`).join('');
+    box.innerHTML = `<div class="card col" style="width:min(820px,94vw);gap:14px">
+      <div class="row"><h2 class="grow" style="margin:0">👥 명단 등록 · ${esc(CLS ? CLS.name : '')}</h2>${has ? '<button class="mini" data-act="reClose">닫기 ✕</button>' : ''}</div>
+      <p class="dim" style="margin:0">학생 <b>이름이나 번호</b>와 <b>모둠</b>을 정하세요. 저장하면 학생마다 접속 코드 3자리가 만들어지고, 플레이어 카드로 인쇄할 수 있어요.<br>개인정보가 걱정되면 실명 대신 <b>번호</b>(예: 7번)나 별명을 쓰세요.</p>
+      <div class="card col" style="background:var(--panel2);gap:8px">
+        <b>① 빠르게 채우기</b>
+        <div class="row" style="flex-wrap:wrap;gap:8px">학생 <input id="reN" type="number" min="2" max="60" value="${RE.length || 22}" style="width:80px">명 · 모둠 <input id="reT" type="number" min="1" max="8" value="${T}" style="width:70px">개
+          <button data-act="reFill">번호로 채우기 (1번, 2번…)</button><button data-act="reTeams">지금 명단을 모둠 수대로 고르게 나누기</button></div>
+        <details><summary>엑셀·한글에서 이름 붙여넣기</summary>
+          <p class="dim" style="margin:6px 0">한 줄에 한 명. "이름" 만 쓰면 모둠은 위의 모둠 수대로 고르게 나눠요. "이름, 모둠번호" 또는 엑셀의 두 칸(이름·모둠)을 그대로 붙여넣어도 돼요.</p>
+          <textarea id="rePaste" rows="6" placeholder="김하늘, 1&#10;이바다, 1&#10;박구름, 2"></textarea>
+          <button data-act="rePaste" style="margin-top:6px">붙여넣은 명단으로 바꾸기</button></details>
+      </div>
+      <div><b>② 확인·수정</b> <span id="reSum" style="margin-left:8px">${reSummary()}</span></div>
+      <div style="max-height:46vh;overflow:auto;border:1px solid #333;border-radius:10px">
+        <table style="width:100%"><tr><th style="width:50px">#</th><th>이름 또는 번호</th><th style="width:130px">모둠</th><th style="width:50px"></th></tr>
+        ${RE.map((r, i) => `<tr><td class="dim">${i + 1}</td><td><input data-ri="${i}" data-rf="name" value="${esc(r.name)}" maxlength="12" style="width:100%"></td><td><select data-ri="${i}" data-rf="team">${teamOpts(r.team)}</select></td><td><button class="mini" data-act="reDel" data-arg="${i}">✕</button></td></tr>`).join('') || '<tr><td colspan="4" class="dim" style="text-align:center;padding:20px">위에서 채우거나 아래 [+ 학생 추가]를 누르세요.</td></tr>'}
+        </table></div>
+      <div class="row"><button data-act="reAdd">+ 학생 추가</button><span class="grow"></span>
+        <button class="primary" data-act="reSave" style="font-size:1.15rem">${has ? '명단 저장 · 새 게임' : '명단 저장하고 시작'}</button></div>
+      ${has ? '<p class="red-t" style="margin:0">⚠ 다시 저장하면 이 클래스의 피스·기록이 모두 처음으로 돌아가고 접속 코드도 새로 만들어져요.</p>' : ''}
+    </div>`;
+  }
+  document.addEventListener('input', (e) => {
+    const el = e.target; if (!RE || el.dataset.ri === undefined) return;
+    const r = RE[Number(el.dataset.ri)]; if (!r) return;
+    r[el.dataset.rf] = el.dataset.rf === 'team' ? Number(el.value) : el.value;
+    $('#reSum').innerHTML = reSummary();
+  });
+  document.addEventListener('change', (e) => { if (e.target.id === 'reT') $('#rosterPage').dataset.t = e.target.value; });
+  const balance = (n, t) => Array.from({ length: n }, (_, i) => Math.floor((i * t) / n) + 1);
+  ACT.reFill = () => {
+    const n = Math.max(2, Math.min(60, Number($('#reN').value) || 22)); const t = reTeams();
+    if (RE.length && !confirm(`지금 명단을 지우고 1번~${n}번으로 채울까요?`)) return;
+    const tm = balance(n, t); RE = tm.map((team, i) => ({ name: `${i + 1}번`, team })); renderRoster();
+  };
+  ACT.reTeams = () => { const tm = balance(RE.length, reTeams()); RE.forEach((r, i) => { r.team = tm[i]; }); renderRoster(); };
+  ACT.rePaste = () => {
+    const lines = $('#rePaste').value.split('\n').map((l) => l.trim()).filter(Boolean);
+    if (!lines.length) return toast('붙여넣은 내용이 없어요.', 'red');
+    const rows = lines.map((l) => { const [a, b] = l.split(/\t|,/).map((x) => (x || '').trim()); return { name: a, team: Number(b) || 0 }; });
+    const tm = balance(rows.length, reTeams());
+    rows.forEach((r, i) => { if (!(r.team >= 1 && r.team <= 8)) r.team = tm[i]; });
+    RE = rows; renderRoster();
+  };
+  ACT.reAdd = () => { RE.push({ name: `${RE.length + 1}번`, team: RE.length ? RE[RE.length - 1].team : 1 }); renderRoster(); const ins = document.querySelectorAll('#rosterPage [data-rf=name]'); const last = ins[ins.length - 1]; if (last) { last.focus(); last.select(); } };
+  ACT.reDel = (i) => { RE.splice(Number(i), 1); renderRoster(); };
+  ACT.reClose = () => { RE = null; $('#rosterPage').classList.add('hidden'); };
+  ACT.reOpen = () => openRoster();
+  ACT.reSave = async () => {
+    const rows = RE.map((r) => ({ name: String(r.name).trim(), team: Number(r.team) || 1 }));
+    if (rows.length < 2) return toast('학생을 2명 이상 등록하세요.', 'red');
+    if (rows.some((r) => !r.name)) return toast('이름(또는 번호)이 빈 칸이 있어요.', 'red');
+    const dup = rows.map((r) => r.name).filter((n, i, a) => a.indexOf(n) !== i);
+    if (dup.length) return toast(`같은 이름이 있어요: ${[...new Set(dup)].join(', ')} — 구별되게 바꿔 주세요.`, 'red');
+    const has = Object.keys(P).length;
+    if (!confirm(has ? `학생 ${rows.length}명으로 게임을 새로 시작할까요?\n모든 피스·기록이 초기화되고 접속 코드도 새로 만들어집니다.` : `학생 ${rows.length}명으로 저장할까요?`)) return;
+    await applyRosterList(rows);
+    RE = null; $('#rosterPage').classList.add('hidden');
+    if (confirm('명단을 저장했어요. 학생별 접속 코드가 적힌 플레이어 카드를 지금 인쇄할까요?')) ACT.printCards();
+  };
+  async function applyRosterList(rows) {
     const players = {}; const codes = {};
     const pool = SQ.shuffle(Array.from({ length: 900 }, (_, i) => String(i + 100)));
-    lines.forEach((l, i) => {
-      const [name, team] = l.split(/[,\t]/).map((x) => (x || '').trim());
+    rows.forEach((r, i) => {
       const id = 'p' + String(i + 1).padStart(2, '0');
-      players[id] = { name: name || id, team: Number(team) || 1, pieces: R.startPieces, status: 'alive', revives: 0, prisonCount: 0 };
+      players[id] = { name: r.name, team: r.team, pieces: R.startPieces, status: 'alive', revives: 0, prisonCount: 0 };
       codes[id] = pool[i];
     });
     handled.clear();
     await S.update({ game: { phase: 'lobby', trading: false, timerEnd: 0 }, players, 'secrets/codes': codes, claims: null, answers: null, inbox: null, log: null, deal: null, notice: null });
-    toast('명단을 적용했어요. 플레이어 카드를 인쇄하세요.', 'green');
-    renderTools();
-  };
+    toast('명단을 저장했어요.', 'green');
+  }
   ACT.resetGame = async () => {
     if (!confirm('명단은 그대로 두고 피스·진행 상황만 처음으로 되돌릴까요?')) return;
     const u = { game: { phase: 'lobby', trading: false, timerEnd: 0 }, answers: null, inbox: null, log: null, deal: null, notice: null };
@@ -864,7 +1025,7 @@
     const codes = (await S.get('secrets/codes')) || {};
     const url = studentUrl();
     const cards = Object.entries(P).map(([id, p]) => `
-      <div class="pc"><div class="h">소의<b>스</b>플랜 <span>PLAYER</span></div>
+      <div class="pc"><div class="h">소의<b>스</b>플랜 <span>${esc(CLS ? CLS.name + " · 클래스 " + CLS.code : "PLAYER")}</span></div>
       <div class="n">${esc(p.name)}</div><div class="t">${esc(p.team)}모둠</div>
       <div class="c">접속 코드 <strong>${esc(codes[id] || '---')}</strong></div>
       <div class="u">${esc(url)}</div>
@@ -888,7 +1049,8 @@
   function studentUrl() {
     // host.html, host(확장자 없는 주소) 어느 쪽으로 열어도 같은 폴더의 학생 주소를 보여 줌
     const dir = location.origin + location.pathname.replace(/[^/]*$/, '');
-    return S.mode === 'local' ? dir + 'index.html?local=1' : dir;
+    const c = CLS ? CLS.code : '';
+    return S.mode === 'local' ? dir + 'index.html?local=1' + (c ? '&c=' + c : '') : dir + (c ? '?c=' + c : '');
   }
 
   document.addEventListener('click', (e) => {
@@ -1253,11 +1415,11 @@
         <div id="taxPv">${taxPreview(taxSuggest())}</div>
         <div class="row"><button class="primary" data-act="taxRun">모두에게서 걷기</button><button data-act="taxHalf">모두 절반으로 (내림)</button></div></div>`;
     } else {
-      const lines = Object.keys(P).length ? Object.values(P).map((p) => `${p.name}, ${p.team}`).join('\n') : (window.SQ_ROSTER || '').trim();
       b.innerHTML = `<div class="col">
-        <p>학생 접속 주소: <b class="gold-t">${esc(studentUrl())}</b> <span class="badge">${S.mode === 'firebase' ? '온라인 연동' : '로컬 모드 — 같은 컴퓨터 탭끼리만 연동'}</span></p>
-        <label>명단 (한 줄에 "이름, 모둠번호")<textarea id="rosterText" rows="10">${esc(lines)}</textarea></label>
-        <div class="row"><button class="primary" data-act="applyRoster">명단 적용 · 새 게임</button>
+        <p style="font-size:1.1rem">클래스: <b>${esc(CLS ? CLS.name : '')}</b> · 클래스 코드 <b class="gold-t" style="font-size:1.4rem;letter-spacing:2px">${esc(CLS ? CLS.code : '')}</b></p>
+        <p>학생 접속 주소: <b class="gold-t">${esc(studentUrl())}</b> <span class="badge">${S.mode === 'firebase' ? '온라인 연동' : '로컬 모드 — 같은 컴퓨터 탭끼리만 연동'}</span><br><span class="dim">이 주소로 들어오면 클래스 코드 없이 바로 이 클래스로 들어와요. 주소 없이 들어온 학생은 클래스 코드를 입력하면 돼요.</span></p>
+        <p>학생 ${Object.keys(P).length}명 · ${[...new Set(Object.values(P).map((p) => p.team))].length}모둠</p>
+        <div class="row"><button class="primary" data-act="reOpen">👥 명단 등록·수정</button>
         <button data-act="printCards">🖨 플레이어 카드 인쇄</button>
         <button data-act="resetGame">진행만 처음으로</button></div>
         <p class="dim">단축키: H = 아래 조작 막대 숨기기/보이기</p></div>`;
