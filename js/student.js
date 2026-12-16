@@ -108,6 +108,8 @@
     if (ph === 'lobby') return 'lobby';
     if (ph === 'awards') return 'awards';
     if (ph === 'sideB') return 'quiz';
+    if (ph === 'mm4' && !prison) return 'mm4';
+    if (ph === 'sideC' && !prison) return 'sideC';
     if (ph === 'revival') return inRevival() ? (G.revival.mode === 'magic' ? 'revMagic' : (G.revival.done ? 'wait' : 'quiz')) : (prison ? 'prison' : 'wait');
     if (prison && ph === 'sideA' && G.sideA && G.sideA.state === 'play' && !saDone()) return 'sideA'; // 감옥에서도 모둠 1등이면 부활
     if (prison) return ph === 'mm3' ? 'mm3' : 'prison';
@@ -119,6 +121,8 @@
     const p = meP() || {};
     const z = G.quiz || {};
     const parts = [sc, G.phase, p.status, p.prisonCount, tradeOpen, JSON.stringify(G.offer && G.offer.open)];
+    if (sc === 'mm4') parts.push(z.qi, z.state, z.jackpot, JSON.stringify((A['mm4b_' + z.qi] || {})[me]), potUI.n, JSON.stringify(myAns()), JSON.stringify(pick), p.pieces, JSON.stringify((z.res || {})[z.qi]));
+    if (sc === 'sideC') parts.push(JSON.stringify(G.sideC), JSON.stringify((G.ladder || {})[me]), JSON.stringify(ladState()), ladUI.stake, ladUI.msg, p.pieces);
     if (sc === 'quiz') parts.push(z.key, z.qi, z.state, JSON.stringify(myAns()), JSON.stringify(pick), p.pieces);
     if (sc === 'mm2') parts.push(JSON.stringify(G.mm2), JSON.stringify(DEAL[me]));
     if (sc === 'mm3') parts.push(JSON.stringify(G.mm3), JSON.stringify(vote), JSON.stringify(mm3Mine()), JSON.stringify(teamSub()));
@@ -147,7 +151,7 @@
 
   // ================= 화면들 =================
   function myAns() { const z = G.quiz; if (!z || z.qi < 0) return null; return (A[`${z.key}_${z.qi}`] || {})[me] || null; }
-  const qById = (key, id) => ({ mm1: Q().hiddenMedia, sideB: Q().social, revival: Q().survival }[key] || []).find((q) => q.id === id);
+  const qById = (key, id) => ({ mm1: Q().hiddenMedia, sideB: Q().social, revival: Q().survival, mm4: Q().devilPot }[key] || []).find((q) => q.id === id);
 
   const V = {};
   V.login = () => {
@@ -173,15 +177,17 @@
     const title = SQ.phaseName(G.phase);
     if (z.state === 'ready' || z.qi < 0 || !z.qids) return `<div class="card"><h2>${esc(title)}</h2><p class="dim">곧 첫 문제가 나옵니다. 화면을 보세요!</p></div>`;
     if (z.state === 'end') return `<div class="card"><h2>${esc(title)}</h2><p>끝! 결과는 선생님 화면에서 확인하세요.</p></div>`;
+    const m4 = z.key === 'mm4'; const stake = m4 ? ((A['mm4b_' + z.qi] || {})[me] || {}).n : 0;
     const q = qById(z.key, z.qids[z.qi]); if (!q) return V.wait();
     const mine = myAns();
     const part = (z.part || []).includes(me);
-    const head = `<div class="row"><span class="badge">${z.qi + 1} / ${z.qids.length}</span>${q.devil ? '<span class="devil-tag">DEVIL ×2</span>' : ''}${q.type === 'majority' ? '<span class="badge gold">다수결 · 소수 쪽 −1</span>' : ''}</div><div class="q-text">${esc(q.text)}</div>`;
+    const head = `<div class="row"><span class="badge">${z.qi + 1} / ${z.qids.length}</span>${q.devil ? '<span class="devil-tag">DEVIL ×2</span>' : ''}${q.type === 'majority' ? '<span class="badge gold">다수결 · 소수 쪽 −1</span>' : ''}${m4 ? `<span class="badge gold">판돈 ${stake || '?'}</span>` : ''}</div><div class="q-text">${esc(q.text)}</div>`;
     if (!part) return `<div class="card">${head}<p class="dim">이 문제는 관전만 할 수 있어요.</p></div>`;
     if (z.state === 'reveal') {
       let res;
-      if (!mine) res = '<p class="red-t">제출하지 않았어요.</p>';
+      if (!mine) res = `<p class="red-t">제출하지 않았어요.${m4 ? ' 판돈을 잃었어요.' : ''}</p>`;
       else if (q.type === 'majority') res = `<p>내 선택: <b>${esc(q.choices[mine.c])}</b> — 결과는 선생님 화면에서!</p>`;
+      else if (m4) { const dd = (((z.res || {})[z.qi] || {}).d || {})[me] || 0; res = mine.c === q.answer ? `<p class="green-t" style="font-size:1.4rem">⭕ 정답! ${dd > 0 ? '+' + dd : ''}</p>` : `<p class="red-t" style="font-size:1.4rem">❌ 오답 ${dd}</p><p>정답: <b>${esc(q.choices[q.answer])}</b></p>`; }
       else res = mine.c === q.answer ? `<p class="green-t" style="font-size:1.4rem">⭕ 정답! ${z.key === 'mm1' ? '+' + mine.bet * (q.devil ? 2 : 1) : ''}</p>` : `<p class="red-t" style="font-size:1.4rem">❌ 오답 ${z.key === 'mm1' ? '−' + mine.bet * (q.devil ? 2 : 1) : ''}</p><p>정답: <b>${esc(q.choices[q.answer])}</b></p>`;
       return `<div class="card">${head}${res}</div>`;
     }
@@ -237,6 +243,102 @@
     saUI.msg = ok ? '<p class="green-t" style="margin:0">⭕ 정답!</p>' : '<p class="red-t" style="margin:0">❌ 아쉬워요!</p>';
     (ok ? SQ.sfx.gain : SQ.sfx.loss)();
     el.value = '';
+    render();
+  }
+
+  // ----- 데블의 판돈 (메인 4) 베팅 화면 -----
+  const potUI = { n: 1 };
+  V.mm4 = () => {
+    const z = G.quiz || {}; const p = meP();
+    if (z.state !== 'bet') return V.quiz();
+    const q = qById('mm4', z.qids[z.qi]); if (!q) return V.wait();
+    const devil = z.qi === z.qids.length - 1;
+    const min = devil ? Math.ceil(p.pieces / 2) : 1;
+    const mine = (A['mm4b_' + z.qi] || {})[me];
+    if (potUI.q !== z.qi) { potUI.q = z.qi; potUI.n = Math.max(min, mine ? mine.n : min); }
+    potUI.n = Math.max(min, Math.min(p.pieces, potUI.n));
+    const quick = [...new Set([min, Math.ceil(p.pieces / 4), Math.ceil(p.pieces / 2), p.pieces].filter((v) => v >= min && v <= p.pieces))].sort((a, b) => a - b);
+    return `<div class="card col" style="text-align:center">
+      <div class="row" style="justify-content:center"><span class="badge">${z.qi + 1} / ${z.qids.length} 라운드</span>${devil ? '<span class="devil-tag">DEVIL ROUND</span>' : ''}<span class="badge gold">잭팟 ${z.jackpot || 0}</span></div>
+      <p style="margin:6px 0">다음 문제 과목</p><div style="font-size:2.6rem;font-weight:900" class="${devil ? 'red-t' : 'gold-t'}">${esc(q.subject || '?')}</div>
+      <p class="dim" style="margin:0">문제를 보기 전에 피스를 거세요. 틀리면 건 만큼 잃고, 맞히면 잃은 사람들의 판돈을 나눠 가져요 (최대 ${R.mm4Cap}배).${devil ? '<br><b class="red-t">데블 라운드: 최소 베팅은 내 피스의 절반!</b>' : ''}</p>
+      <div style="font-size:3.4rem;font-weight:900;margin:6px 0">${potUI.n}<span style="font-size:1.2rem" class="dim"> / ${p.pieces}</span></div>
+      <div class="row" style="justify-content:center;gap:8px"><button data-act="potN" data-arg="-1" style="font-size:1.5rem;width:64px">−</button><button data-act="potN" data-arg="1" style="font-size:1.5rem;width:64px">＋</button></div>
+      <div class="row" style="justify-content:center;gap:6px;flex-wrap:wrap">${quick.map((v) => `<button class="${potUI.n === v ? 'sel' : ''}" data-act="potSet" data-arg="${v}">${v === p.pieces ? '🔥 올인 ' + v : v}</button>`).join('')}</div>
+      <button class="primary" data-act="potBet" style="font-size:1.2rem">판돈 ${potUI.n}개 걸기</button>
+      ${mine ? `<p class="green-t" style="margin:0">✔ ${mine.n}개 걸었어요 (문제 공개 전까지 바꿀 수 있어요)</p>` : `<p class="red-t" style="margin:0">아직 안 걸었어요! 안 걸면 ${min}개를 건 것으로 해요.</p>`}</div>`;
+  };
+
+  // ----- 데블의 사다리 (사이드 C) -----
+  const ladUI = { msg: '', stake: 1, busy: false };
+  const ladLS = () => `sq_lad_${(G.sideC || {}).seed}_${me}`;
+  function ladState() {
+    const z = G.sideC || {}; if (!z.seed) return null;
+    try { return JSON.parse(localStorage.getItem(ladLS())) || null; } catch (e) { return null; }
+  }
+  function ladSave(s) { localStorage.setItem(ladLS(), JSON.stringify(s)); }
+  function ladOrder() { // 사람마다 다른 문제 순서
+    const z = G.sideC || {}; const list = Q().ladder || [];
+    let h = z.seed >>> 0; for (const ch of String(me)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    const rnd = SQ.mg.rng(h); const a = list.slice();
+    for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+    return a;
+  }
+  V.sideC = () => {
+    const z = G.sideC || {}; const p = meP(); const M = R.ladderMult; const top = M.length - 1;
+    const e = (G.ladder || {})[me];
+    const head = `<h2 style="margin:0">🪜 데블의 사다리</h2>`;
+    const steps = (k) => `<div class="row" style="gap:4px">${M.slice(1).map((m, i) => `<div style="flex:1;text-align:center;padding:6px 0;border-radius:8px;font-weight:800;background:${i + 1 <= k ? 'var(--gold)' : 'var(--panel2)'};color:${i + 1 <= k ? '#111' : ''}">×${m}</div>`).join('')}</div>`;
+    if (!z.seed || z.state === 'ready') return `<div class="card col">${head}${steps(0)}<p>피스를 걸고 어려운 주관식을 한 칸씩 풀며 올라가요. 칸마다 배수가 커지고, <b>언제든 멈추고 받을 수 있어요.</b></p><p class="red-t">한 번이라도 틀리거나 ${R.ladderTime}초가 지나면 추락 → 건 피스를 모두 잃어요.</p><p class="dim">선생님이 시작하면 판돈을 걸 수 있어요. 기회는 한 번!</p></div>`;
+    if (e && e.st === 'win') return `<div class="card col" style="text-align:center">${head}${steps(e.k)}<p style="font-size:1.4rem" class="green-t">💰 ${e.k}칸에서 멈춤 · ×${M[e.k]}</p><p style="font-size:1.6rem"><b>${e.d >= 0 ? '+' : ''}${e.d}</b> 피스</p></div>`;
+    if (e && e.st === 'fail') return `<div class="card col" style="text-align:center">${head}${steps(e.k)}<p style="font-size:1.6rem" class="red-t">💀 추락! ${e.d} 피스</p>${ladUI.msg}</div>`;
+    if (z.state === 'end') return `<div class="card col">${head}<p>마감되었어요. 결과는 선생님 화면에서!</p></div>`;
+    if (!e) {
+      ladUI.stake = Math.max(1, Math.min(p.pieces, ladUI.stake));
+      const quick = [...new Set([1, Math.ceil(p.pieces / 4), Math.ceil(p.pieces / 2), p.pieces])].filter((v) => v >= 1 && v <= p.pieces).sort((a, b) => a - b);
+      return `<div class="card col" style="text-align:center">${head}${steps(0)}
+        <p style="margin:4px 0">판돈을 정하세요 (1개 ~ 올인)</p>
+        <div style="font-size:3.4rem;font-weight:900">${ladUI.stake}<span style="font-size:1.2rem" class="dim"> / ${p.pieces}</span></div>
+        <div class="row" style="justify-content:center;gap:8px"><button data-act="ladN" data-arg="-1" style="font-size:1.5rem;width:64px">−</button><button data-act="ladN" data-arg="1" style="font-size:1.5rem;width:64px">＋</button></div>
+        <div class="row" style="justify-content:center;gap:6px;flex-wrap:wrap">${quick.map((v) => `<button class="${ladUI.stake === v ? 'sel' : ''}" data-act="ladSet" data-arg="${v}">${v === p.pieces ? '🔥 올인 ' + v : v}</button>`).join('')}</div>
+        <p class="dim" style="margin:0">예) ${ladUI.stake}개로 3칸 성공 후 멈추면 ${Math.floor(ladUI.stake * M[3])}개를 돌려받아요 (+${Math.floor(ladUI.stake * M[3]) - ladUI.stake}). 꼭대기는 ×${M[top]}!</p>
+        <button class="primary" data-act="ladStart" style="font-size:1.2rem" ${ladUI.busy ? 'disabled' : ''}>판돈 ${ladUI.stake}개 걸고 오르기</button></div>`;
+    }
+    // climbing
+    let s = ladState();
+    if (!s) { s = { k: 0, qs: now() }; ladSave(s); }
+    const q = ladOrder()[s.k]; if (!q) return V.wait();
+    const left = Math.max(0, Math.ceil((s.qs + R.ladderTime * 1000 - now()) / 1000));
+    const now$ = Math.floor(e.stake * M[s.k]); const next$ = Math.floor(e.stake * M[s.k + 1]);
+    return `<div class="card col">${head}${steps(s.k)}
+      <div class="row"><span class="badge">${s.k + 1}칸째 도전 · ${esc(q.subject)}</span><span class="grow"></span><b id="ladT" style="font-size:1.4rem">${left}</b><span class="dim">초</span></div>
+      <div class="q-text">${esc(q.text)}</div>
+      <div class="row"><input id="ladAns" data-keep autocomplete="off" placeholder="답을 입력하세요" style="flex:1;font-size:1.3rem"><button class="primary" data-act="ladSubmit">제출</button></div>
+      <p class="dim" style="margin:0">맞히면 ${next$}개 (×${M[s.k + 1]}) · 틀리면 0개</p>
+      ${s.k > 0 ? `<button class="gold" data-act="ladStop">✋ 여기서 멈추고 ${now$}개 받기 (+${now$ - e.stake})</button>` : ''}
+      ${ladUI.msg}</div>`;
+  };
+  function ladEnd(fail, k) {
+    const z = G.sideC || {};
+    S.push('inbox', { pid: me, type: 'ladEnd', seed: z.seed, k, fail: !!fail, t: now() });
+  }
+  function ladSubmit() {
+    const z = G.sideC || {}; const e = (G.ladder || {})[me]; if (z.state !== 'play' || !e || e.st !== 'climb') return;
+    const s = ladState(); if (!s || s.done) return;
+    const q = ladOrder()[s.k]; const inp = $('#ladAns'); const v = SQ.norm(inp && inp.value);
+    if (!v) return toast('답을 입력하세요.', 'red');
+    const late = now() > s.qs + R.ladderTime * 1000 + 1500;
+    if (!late && q.answers.some((a) => SQ.norm(a) === v)) {
+      s.k++; s.qs = now(); inp.value = '';
+      S.set(`answers/lad${z.seed}/${me}`, { k: s.k, t: now() });
+      SQ.sfx.gain();
+      if (s.k >= R.ladderMult.length - 1) { s.done = true; ladSave(s); ladEnd(false, s.k); ladUI.msg = ''; }
+      else { ladSave(s); ladUI.msg = `<p class="green-t" style="margin:0">⭕ 정답! 계속 오를까요, 멈출까요?</p>`; }
+    } else {
+      s.done = true; ladSave(s); SQ.sfx.loss();
+      ladUI.msg = `<p>${late ? '⏰ 시간 초과!' : '❌ 오답!'} 정답: <b>${esc(q.answers[0])}</b></p>`;
+      ladEnd(true, s.k);
+    }
     render();
   }
 
@@ -526,6 +628,33 @@
     saSubmit: () => saSubmit(),
     rmCell: (k) => { rmUI.sel = Number(k); render(); },
     rmNum: (n) => rmPut(Number(n)),
+    potN: (d) => { potUI.n += Number(d); render(); },
+    potSet: (v) => { potUI.n = Number(v); render(); },
+    potBet: () => {
+      const z = G.quiz; if (!z || z.key !== 'mm4' || z.state !== 'bet') return;
+      const n = Math.max(1, Math.min(meP().pieces, potUI.n));
+      if (n === meP().pieces && n > 1 && !confirm(`올인! 피스 ${n}개를 모두 걸까요?`)) return;
+      S.set(`answers/mm4b_${z.qi}/${me}`, { n, t: now() }); SQ.sfx.open();
+    },
+    ladN: (d) => { ladUI.stake += Number(d); render(); },
+    ladSet: (v) => { ladUI.stake = Number(v); render(); },
+    ladStart: () => {
+      const z = G.sideC || {}; if (z.state !== 'play' || (G.ladder || {})[me]) return;
+      const n = Math.max(1, Math.min(meP().pieces, ladUI.stake));
+      if (!confirm(`판돈 ${n}개를 걸고 사다리에 오를까요?\n한 번 시작하면 취소할 수 없어요. 틀리면 ${n}개를 모두 잃어요.`)) return;
+      ladUI.busy = true; ladUI.msg = '';
+      try { localStorage.removeItem(ladLS()); } catch (e) {}
+      S.push('inbox', { pid: me, type: 'ladStart', seed: z.seed, stake: n, t: now() });
+      setTimeout(() => { ladUI.busy = false; render(); }, 4000);
+      lastKey = ''; render();
+    },
+    ladSubmit: () => ladSubmit(),
+    ladStop: () => {
+      const s = ladState(); if (!s || s.done || !s.k) return;
+      const e = (G.ladder || {})[me]; const got = Math.floor(e.stake * R.ladderMult[s.k]);
+      if (!confirm(`${s.k}칸에서 멈추고 ${got}개를 받을까요?`)) return;
+      s.done = true; ladSave(s); ladEnd(false, s.k); ladUI.msg = '<p class="dim">정산 중…</p>'; render();
+    },
   };
   document.addEventListener('click', (e) => {
     const el = e.target.closest('[data-act]'); if (!el || el.disabled) return;
@@ -533,6 +662,20 @@
   });
 
   function tick() {
+    const lt = document.getElementById('ladT');
+    if (lt) {
+      const s = ladState(); const e = (G.ladder || {})[me];
+      if (s && !s.done && e && e.st === 'climb') {
+        const left = Math.max(0, Math.ceil((s.qs + R.ladderTime * 1000 - now()) / 1000));
+        lt.textContent = left; lt.style.color = left <= 10 ? 'var(--red2)' : '';
+        if (left === 0 && (G.sideC || {}).state === 'play') {
+          const q = ladOrder()[s.k];
+          s.done = true; ladSave(s); SQ.sfx.loss();
+          ladUI.msg = `<p>⏰ 시간 초과! 정답: <b>${esc(q ? q.answers[0] : '')}</b></p>`;
+          ladEnd(true, s.k); render();
+        }
+      }
+    }
     const el = document.getElementById('tm');
     if (el) {
       if (G.timerEnd) { const r = Math.max(0, Math.ceil((G.timerEnd - now()) / 1000)); el.textContent = `${Math.floor(r / 60)}:${String(r % 60).padStart(2, '0')}`; el.style.color = r <= 5 ? 'var(--red2)' : ''; }

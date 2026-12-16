@@ -16,6 +16,8 @@
     sideBCount: 8, sideBTop: 5, revivalCount: 5, revivalWinners: 3,
     mm2Reward: [3, 2, 1], mm3Reward: 2, sideAReward: 2, revivalReward: 2,
     mm3WriteTime: 240, investMax: 2, finalBetMax: 2,
+    mm4Count: 6, mm4Time: 30, mm4Cap: 3,         // 데블의 판돈: 6라운드, 30초, 맞히면 최대 건 돈의 3배까지 가져감
+    ladderMult: [1, 1.5, 2, 3, 4, 6], ladderTime: 40, sideCMinutes: 6, // 데블의 사다리: 칸별 배수, 문제당 40초
   };
 
   SQ.PHASES = [
@@ -25,9 +27,11 @@
     { id: 'mm2', name: '메인매치 2 · 침묵의 연합', short: '메인 2', time: '0:35' },
     { id: 'sideB', name: '사이드매치 B · 세계 서바이벌', short: '사이드 B', time: '0:50' },
     { id: 'mm3', name: '메인매치 3 · 헤드라인 전쟁', short: '메인 3', time: '1:00' },
-    { id: 'revival', name: '패자부활전', short: '부활전', time: '1:25' },
-    { id: 'final', name: '결승 · 울타리 땅따먹기', short: '결승', time: '1:35' },
-    { id: 'awards', name: '시상', short: '시상', time: '1:52' },
+    { id: 'mm4', name: '메인매치 4 · 데블의 판돈', short: '메인 4', time: '1:25' },
+    { id: 'sideC', name: '사이드매치 C · 데블의 사다리', short: '사이드 C', time: '1:37' },
+    { id: 'revival', name: '패자부활전', short: '부활전', time: '1:45' },
+    { id: 'final', name: '결승 · 울타리 땅따먹기', short: '결승', time: '1:55' },
+    { id: 'awards', name: '시상', short: '시상', time: '2:10' },
   ];
   SQ.phaseName = (id) => (SQ.PHASES.find((p) => p.id === id) || { name: id }).name;
 

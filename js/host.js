@@ -147,6 +147,7 @@
       return;
     }
     if (m.type === 'mm2') return handleMm2(m);
+    if (m.type === 'ladStart' || m.type === 'ladEnd') return handleLadder(m);
     if (m.type === 'offer') {
       const o = G.offer;
       if (!o || !o.open || o.id !== m.id || isPrison(m.pid) || (o.acc && o.acc[m.pid])) return;
@@ -185,6 +186,7 @@
     mm1: { list: () => Q().hiddenMedia, time: R.mm1Time, bet: true },
     sideB: { list: () => Q().social, time: R.sideBTime },
     revival: { list: () => Q().survival, time: R.revivalTime },
+    mm4: { list: () => Q().devilPot || [], time: R.mm4Time },
   };
   const qById = (key, id) => QUIZ[key].list().find((q) => q.id === id);
   const curQ = () => (G.quiz && G.quiz.qi >= 0 ? qById(G.quiz.key, G.quiz.qids[G.quiz.qi]) : null);
@@ -195,10 +197,11 @@
     let qids = list.map((q) => q.id);
     if (key === 'sideB') qids = SQ.shuffle(qids).slice(0, R.sideBCount);
     if (key === 'revival') qids = SQ.shuffle(qids).slice(0, R.revivalCount);
+    if (key === 'mm4') qids = SQ.shuffle(qids).slice(0, R.mm4Count);
     return { key, qids, qi: -1, state: 'ready', settled: {}, part: [] };
   }
   function quizParticipants(key) {
-    if (key === 'mm1') return aliveIds();
+    if (key === 'mm1' || key === 'mm4') return aliveIds();
     if (key === 'sideB') return ids();
     if (key === 'revival') return (G.revival && G.revival.part) || [];
     return [];
@@ -209,6 +212,12 @@
     const z = G.quiz; if (!z) return;
     if (z.qi + 1 >= z.qids.length) return;
     const qi = z.qi + 1;
+    if (z.key === 'mm4') { // 판돈: 과목만 보고 먼저 베팅
+      const devil = qi + 1 === z.qids.length;
+      setGame({ quiz: { ...z, qi, state: 'bet', part: quizParticipants(z.key) }, timerEnd: now() + 25 * 1000 });
+      overlay(devil ? '😈 데블 라운드' : `판돈 ${qi + 1}라운드`, devil ? '최소 베팅 = 내 피스의 절반! 남은 잭팟은 데블이 가져간다' : '과목을 보고 피스를 거세요', 2200, 'red-t');
+      SQ.sfx.open(); return;
+    }
     setGame({ quiz: { ...z, qi, state: 'open', part: quizParticipants(z.key), openAt: now() }, timerEnd: now() + QUIZ[z.key].time * 1000 });
     SQ.sfx.open();
   };
@@ -216,13 +225,15 @@
   ACT.qReveal = () => {
     const z = G.quiz; if (!z || z.qi < 0) return;
     if (z.key === 'mm1' && !(z.settled || {})[z.qi]) settleMm1(z.qi);
-    setGame({ quiz: { ...z, state: 'reveal', settled: { ...(z.settled || {}), [z.qi]: true } }, timerEnd: 0 });
+    let extra = {};
+    if (z.key === 'mm4' && !(z.settled || {})[z.qi]) extra = settleMm4(z.qi);
+    setGame({ quiz: { ...z, ...extra, state: 'reveal', settled: { ...(z.settled || {}), [z.qi]: true } }, timerEnd: 0 });
     SQ.sfx.reveal();
   };
   // 마감한 문제를 다시 열기 (이미 낸 답은 그대로, 시간만 새로)
   ACT.qReopen = () => {
     const z = G.quiz; if (!z || z.qi < 0 || !['closed', 'reveal'].includes(z.state)) return;
-    if (z.key === 'mm1' && (z.settled || {})[z.qi]) return toast('히든 매체는 정답 공개 때 이미 정산되어 다시 열 수 없어요.', 'red');
+    if ((z.key === 'mm1' || z.key === 'mm4') && (z.settled || {})[z.qi]) return toast('정답 공개 때 이미 정산되어 다시 열 수 없어요.', 'red');
     setGame({ quiz: { ...z, state: 'open', openAt: now() }, timerEnd: now() + QUIZ[z.key].time * 1000 });
     toast('문제를 다시 열었어요.', 'green'); SQ.sfx.open();
   };
@@ -283,6 +294,160 @@
     changes(items);
   }
 
+  // ================= 메인매치 4 · 데블의 판돈 =================
+  /* 틀리거나 답하지 않은 사람의 판돈은 모두 '판'에 쌓이고(이전 잭팟 포함),
+   * 맞힌 사람이 건 만큼의 비율로 나눠 가진다(최대 건 돈의 mm4Cap배). 남은 판돈은 다음 라운드 잭팟.
+   * 마지막(데블) 라운드: 최소 베팅 = 내 피스의 절반, 남은 잭팟은 데블이 가져간다. */
+  const mm4Devil = (qi) => G.quiz && qi === G.quiz.qids.length - 1;
+  function mm4Stake(pid, qi) {
+    const p = P[pid]; if (!p || p.pieces < 1) return 0;
+    const min = mm4Devil(qi) ? Math.ceil(p.pieces / 2) : 1;
+    const b = (A['mm4b_' + qi] || {})[pid];
+    return Math.max(min, Math.min(p.pieces, (b && b.n) | 0));
+  }
+  ACT.qShow = () => {
+    const z = G.quiz; if (!z || z.key !== 'mm4' || z.state !== 'bet') return;
+    setGame({ quiz: { ...z, state: 'open', openAt: now() }, timerEnd: now() + QUIZ.mm4.time * 1000 });
+    SQ.sfx.reveal();
+  };
+  function settleMm4(qi) {
+    const z = G.quiz; const q = qById('mm4', z.qids[qi]); const ans = ansOf('mm4', qi);
+    const part = (z.part || []).filter((id) => P[id] && !isPrison(id));
+    const tag = `데블의 판돈 ${qi + 1}R`;
+    let pot = z.jackpot || 0; const win = []; const items = []; const d = {};
+    for (const id of part) {
+      const s = mm4Stake(id, qi); if (!s) continue;
+      const a = ans[id];
+      if (a && a.c === q.answer) win.push([id, s]);
+      else { pot += s; d[id] = -s; items.push({ pid: id, delta: -s, reason: tag + (a ? ' 오답' : ' 무응답') + ` (판돈 ${s})` }); }
+    }
+    const tw = win.reduce((x, [, s]) => x + s, 0);
+    let dist = 0;
+    for (const [id, s] of win) {
+      const g = tw ? Math.min(Math.floor((pot * s) / tw), s * R.mm4Cap) : 0;
+      dist += g; d[id] = g;
+      if (g) items.push({ pid: id, delta: g, reason: tag + ` 정답 (판돈 ${s} → +${g})` });
+    }
+    const left = pot - dist;
+    changes(items);
+    const last = mm4Devil(qi);
+    const res = { pot, w: win.length, l: part.length - win.length, next: last ? 0 : left, devil: last ? left : 0, d };
+    return { jackpot: last ? 0 : left, res: { ...(z.res || {}), [qi]: res } };
+  }
+  function mm4Stage() {
+    const z = G.quiz || {};
+    const jp = z.jackpot || 0;
+    const rules = `<div class="card" style="font-size:1.25rem;line-height:1.8;max-width:1100px">
+      ① 매 라운드 <b>과목만 보고</b> 먼저 피스를 겁니다. <b class="red-t">1개부터 올인까지!</b> (베팅 안 하면 1개를 건 것으로)<br>
+      ② 문제가 공개되면 30초 안에 답을 고릅니다. 문제는 <b>꽤 어렵습니다.</b><br>
+      ③ 틀리거나 답하지 않은 사람의 판돈은 모두 <b class="gold-t">판</b>에 쌓이고, 맞힌 사람들이 <b>건 만큼의 비율로</b> 나눠 가집니다. (최대 건 돈의 ${R.mm4Cap}배)<br>
+      ④ 다 못 나눈 판돈은 <b>잭팟</b>으로 다음 라운드에 넘어갑니다.<br>
+      ⑤ 마지막은 <b class="red-t">데블 라운드</b>: 최소 베팅이 내 피스의 <b>절반</b>, 남은 잭팟은 데블이 가져갑니다.</div>`;
+    const head = `<div class="row"><div class="stage-title grow">🎲 데블의 판돈</div><span class="badge gold" style="font-size:1.3rem;padding:8px 16px">잭팟 ${jp}</span></div>`;
+    if (!z.qids || z.qi < 0) return head + rules;
+    const q = curQ(); const devil = mm4Devil(z.qi);
+    const bets = A['mm4b_' + z.qi] || {};
+    const part = z.part || [];
+    if (z.state === 'bet') {
+      const nb = part.filter((id) => bets[id]).length;
+      const total = part.reduce((x, id) => x + mm4Stake(id, z.qi), 0);
+      const allin = part.filter((id) => P[id] && mm4Stake(id, z.qi) === P[id].pieces).length;
+      return head + `<div style="text-align:center;margin-top:4vh">
+        <div class="stage-sub" style="font-size:1.6rem">${devil ? '<span class="devil-tag">DEVIL ROUND</span> ' : ''}${z.qi + 1} / ${z.qids.length} 라운드</div>
+        <div style="font-size:5rem;font-weight:900" class="${devil ? 'red-t' : 'gold-t'}">${esc(q.subject || '?')}</div>
+        <div class="stage-sub">과목만 보고 피스를 거세요${devil ? ' · <b class="red-t">최소 베팅 = 내 피스의 절반</b>' : ''}</div>
+        <div class="row" style="justify-content:center;gap:40px;margin-top:20px;font-size:1.5rem">
+          <div><div class="big-num">${nb} / ${part.length}</div><div class="dim">베팅 완료</div></div>
+          <div><div class="big-num">${total}</div><div class="dim">걸린 피스</div></div>
+          <div><div class="big-num red-t">${allin}</div><div class="dim">올인</div></div></div></div>`;
+    }
+    let html = head + quizStage('데블의 판돈', '');
+    const r = (z.res || {})[z.qi];
+    if (z.state === 'reveal' && r) {
+      const top = Object.entries(r.d).sort((a, b) => b[1] - a[1]);
+      const fmt = ([id, v]) => `${esc(nm(id))} <b class="${v > 0 ? 'green-t' : 'red-t'}">${v > 0 ? '+' : ''}${v}</b>`;
+      html += `<div class="card" style="margin-top:12px;font-size:1.25rem"><div class="row" style="gap:28px;flex-wrap:wrap">
+        <span>판 <b class="gold-t">${r.pot}</b></span><span>맞힘 <b class="green-t">${r.w}명</b></span><span>틀림 <b class="red-t">${r.l}명</b></span>
+        ${r.devil ? `<span class="red-t">😈 데블이 가져감 ${r.devil}</span>` : `<span>다음 잭팟 <b class="gold-t">${r.next}</b></span>`}</div>
+        <div style="margin-top:8px">최고: ${top.slice(0, 3).filter((x) => x[1] > 0).map(fmt).join(' · ') || '-'}</div>
+        <div>최악: ${top.slice(-3).reverse().filter((x) => x[1] < 0).map(fmt).join(' · ') || '-'}</div></div>`;
+    }
+    if (z.state === 'end') {
+      const net = {};
+      for (const e of Object.values(L)) if (String(e.reason || '').startsWith('데블의 판돈') && !e.undone) net[e.pid] = (net[e.pid] || 0) + (e.delta || 0);
+      const arr = Object.entries(net).sort((a, b) => b[1] - a[1]);
+      const took = Object.values(z.res || {}).reduce((x, v) => x + (v.devil || 0), 0);
+      return head + `<div class="stage-title" style="margin-top:10px">결과</div><div class="row" style="gap:30px;align-items:flex-start">
+        <table style="font-size:1.25rem;flex:1"><tr><th colspan="2">🏆 가장 많이 번 사람</th></tr>${arr.slice(0, 5).map(([id, v]) => `<tr><td>${esc(nm(id))}</td><td class="green-t">${v > 0 ? '+' : ''}${v}</td></tr>`).join('')}</table>
+        <table style="font-size:1.25rem;flex:1"><tr><th colspan="2">💀 가장 많이 잃은 사람</th></tr>${arr.slice(-5).reverse().map(([id, v]) => `<tr><td>${esc(nm(id))}${isPrison(id) ? ' ⛓' : ''}</td><td class="red-t">${v}</td></tr>`).join('')}</table></div>
+        <p class="red-t" style="font-size:1.3rem">😈 데블이 가져간 피스: ${took}개</p>`;
+    }
+    return html;
+  }
+
+  // ================= 사이드매치 C · 데블의 사다리 =================
+  /* 판돈(1개~올인)을 걸고 고난도 주관식을 한 칸씩 오른다. 칸마다 배수가 커지고 언제든 멈추고 받을 수 있다.
+   * 틀리거나 시간이 지나면 추락 → 판돈을 모두 잃는다. 피스 정산은 교사 화면만 한다. */
+  const ladKey = () => 'lad' + ((G.sideC && G.sideC.seed) || 0);
+  ACT.sideCStart = () => {
+    if (G.sideC && G.sideC.state === 'play' && !confirm('사다리를 처음부터 다시 시작할까요? (이미 정산된 피스는 그대로)')) return;
+    setGame({ sideC: { state: 'play', seed: 1 + Math.floor(Math.random() * 1e9), startAt: now() }, ladder: null, timerEnd: now() + R.sideCMinutes * 60 * 1000 });
+    overlay('데블의 사다리', '판돈을 걸고 올라가라. 떨어지면 전부 잃는다', 2500, 'red-t');
+  };
+  ACT.sideCEnd = () => {
+    const z = G.sideC; if (!z || z.state !== 'play') return;
+    const prog = A[ladKey()] || {};
+    for (const [pid, e] of Object.entries(G.ladder || {})) if (e.st === 'climb') handleLadder({ pid, type: 'ladEnd', seed: z.seed, k: (prog[pid] || {}).k || 0 });
+    setGame({ sideC: { ...z, state: 'end' }, timerEnd: 0 }); SQ.sfx.reveal();
+  };
+  function handleLadder(m) {
+    const z = G.sideC || {}; const lad = G.ladder || {}; const e = lad[m.pid];
+    if (m.type === 'ladStart') {
+      if (G.phase !== 'sideC' || z.state !== 'play' || m.seed !== z.seed) return notice(m.pid, '지금은 사다리에 오를 수 없어요.', 'red');
+      if (isPrison(m.pid)) return notice(m.pid, '감옥에서는 참가할 수 없어요.', 'red');
+      if (e) return;
+      const stake = m.stake | 0;
+      if (stake < 1 || stake > P[m.pid].pieces) return notice(m.pid, '판돈이 올바르지 않아요.', 'red');
+      const ent = { stake, st: 'climb', t: now(), allin: stake === P[m.pid].pieces };
+      G.ladder = { ...lad, [m.pid]: ent };
+      S.set('game/ladder/' + m.pid, ent);
+      toast(`🪜 ${nm(m.pid)} 판돈 ${stake}${stake === P[m.pid].pieces ? ' (올인!)' : ''}`);
+      return;
+    }
+    // ladEnd
+    if (!e || e.st !== 'climb' || m.seed !== z.seed) return;
+    const M = R.ladderMult; const k = Math.max(0, Math.min(M.length - 1, m.k | 0));
+    let delta, st;
+    if (m.fail) { delta = -Math.min(e.stake, P[m.pid].pieces); st = 'fail'; }
+    else { delta = Math.floor(e.stake * M[k]) - e.stake; st = 'win'; }
+    if (delta) changes([{ pid: m.pid, delta, reason: m.fail ? `데블의 사다리 추락 (${k}칸, 판돈 ${e.stake})` : `데블의 사다리 ${k}칸 ×${M[k]} (판돈 ${e.stake})` }]);
+    const ent = { ...e, st, k, d: delta };
+    G.ladder = { ...lad, [m.pid]: ent };
+    S.set('game/ladder/' + m.pid, ent);
+    if (m.fail) { toast(`💀 ${nm(m.pid)} 추락! −${-delta}`, 'red'); }
+    else if (k >= M.length - 1) { overlay('🪜 꼭대기 도달!', `${nm(m.pid)} ×${M[k]} → +${delta}`, 3000, 'gold-t'); SQ.sfx.win(); }
+    else toast(`💰 ${nm(m.pid)} ${k}칸에서 멈춤 +${delta}`, 'green');
+  }
+  function sideCStage() {
+    const z = G.sideC || {}; const M = R.ladderMult; const lad = G.ladder || {}; const prog = A[ladKey()] || {};
+    const steps = M.slice(1).map((m, i) => `<div style="flex:1;text-align:center;padding:10px 0;border-radius:10px;background:rgba(243,201,105,${0.08 + i * 0.07});font-weight:800;font-size:1.4rem">${i + 1}칸<br><span class="gold-t">×${m}</span></div>`).join('');
+    const head = `<div class="stage-title">🪜 데블의 사다리</div>
+      <div class="stage-sub" style="line-height:1.8">피스를 <b>1개부터 올인까지</b> 걸고, 디벗에 나오는 <b>어려운 주관식</b>을 한 문제씩 풀며 올라가세요. (문제당 ${R.ladderTime}초)<br>
+      맞힐 때마다 배수가 커지고, <b>언제든 멈추고</b> 받을 수 있어요. <b class="red-t">한 번이라도 틀리거나 시간이 지나면 추락 → 판돈을 모두 잃어요.</b></div>
+      <div class="row" style="gap:8px;margin:10px 0 16px">${steps}</div>`;
+    if (z.state !== 'play' && z.state !== 'end') return head + '<p class="dim" style="font-size:1.2rem">한 사람당 한 번만 도전할 수 있어요. 예) 판돈 4개로 3칸 성공 후 멈추면 4×3 = 12개 → +8</p>';
+    const rows = Object.keys(P).filter((id) => lad[id]).map((id) => {
+      const e = lad[id]; const k = e.st === 'climb' ? ((prog[id] || {}).k || 0) : e.k;
+      const status = e.st === 'climb' ? `<span class="gold-t">오르는 중 ${k}칸</span>` : e.st === 'win' ? `<span class="green-t">${e.k}칸 성공 +${e.d}</span>` : `<span class="red-t">추락 ${e.d}</span>`;
+      return { id, e, html: `<tr><td>${esc(nm(id))}</td><td>${e.stake}${e.allin ? ' 🔥' : ''}</td><td>${status}</td></tr>` };
+    });
+    const devil = Object.values(lad).filter((e) => e.st === 'fail').reduce((x, e) => x - e.d, 0);
+    const paid = Object.values(lad).filter((e) => e.st === 'win').reduce((x, e) => x + e.d, 0);
+    const waiting = aliveIds().filter((id) => !lad[id]).length;
+    return head + `<div class="row" style="gap:30px;font-size:1.3rem;margin-bottom:8px"><span>도전 ${rows.length}명</span><span class="dim">아직 안 건 사람 ${waiting}명</span><span class="green-t">지급 +${paid}</span><span class="red-t">😈 데블 수입 ${devil}</span></div>
+      <table style="font-size:1.2rem"><tr><th>이름</th><th>판돈</th><th>상태</th></tr>${rows.map((r) => r.html).join('')}</table>`;
+  }
+
   function quizScores(key) {
     const z = G.quiz; const sc = {};
     z.qids.forEach((qid, qi) => {
@@ -335,6 +500,8 @@
     if (id === 'mm2' && !G.mm2) patch.mm2 = { state: 'ready', teams: [] };
     if (id === 'mm3' && !G.mm3) patch.mm3 = { round: 0, hi: 0, state: 'ready' };
     if (id === 'sideA' && !G.sideA) patch.sideA = { done: {}, state: 'ready' };
+    if (id === 'mm4' && (!G.quiz || G.quiz.key !== 'mm4')) patch.quiz = { ...setupQuiz('mm4'), jackpot: 0, res: {} };
+    if (id === 'sideC' && !G.sideC) patch.sideC = { state: 'ready' };
     if (id === 'final' && !G.final) {
       const top = SQ.ranked(P).filter((p) => p.status !== 'prison');
       patch.final = { a: top[0] && top[0].id, b: top[1] && top[1].id, state: 'ready' };
@@ -738,7 +905,8 @@
     el.className = 'timer' + (r <= 5 ? ' warn' : '');
     if (r !== lastSec && r <= 5 && r > 0) SQ.sfx.tick();
     lastSec = r;
-    if (r === 0 && G.quiz && G.quiz.state === 'open' && ['mm1', 'sideB'].includes(G.phase)) ACT.qClose();
+    if (r === 0 && G.quiz && G.quiz.state === 'open' && ['mm1', 'sideB', 'mm4'].includes(G.phase)) ACT.qClose();
+    if (r === 0 && G.phase === 'sideC' && G.sideC && G.sideC.state === 'play') ACT.sideCEnd();
     if (r === 0 && G.phase === 'revival' && (G.revival || {}).mode !== 'magic' && G.quiz && G.quiz.state === 'open') ACT.qClose();
     if (r === 0 && G.phase === 'sideA' && G.sideA && G.sideA.state === 'play') ACT.sideAEnd();
     if (r === 0 && G.phase === 'revival' && G.revival && G.revival.ms && G.revival.ms.state === 'play') ACT.revMagicEnd();
@@ -948,6 +1116,16 @@
           <button data-act="mm3Next" ${z.state !== 'reveal' ? 'disabled' : ''}>다음 라운드</button>`;
       },
     },
+    mm4: { stage: () => mm4Stage(), controls: () => quizControls() },
+    sideC: {
+      stage: () => sideCStage(),
+      controls: () => {
+        const z = G.sideC || {}; const st = z.state || 'ready';
+        return `<button class="${st === 'ready' ? 'primary' : ''}" data-act="sideCStart">${st === 'ready' ? '🪜 사다리 시작' : '처음부터 다시'}</button>
+          <button class="${st === 'play' ? 'primary' : ''}" data-act="sideCEnd" ${st !== 'play' ? 'disabled' : ''}>마감</button>
+          <span class="dim">마감하면 오르던 사람은 그 칸에서 자동으로 멈추고 받아요.</span>`;
+      },
+    },
     revival: {
       stage: () => {
         const z = G.revival || {}; const w = z.winners || [];
@@ -1034,12 +1212,15 @@
     const z = G.quiz; if (!z) return '';
     const last = z.qi + 1 >= z.qids.length;
     const st = z.state;
+    const m4 = z.key === 'mm4';
+    const settledNow = (z.key === 'mm1' || m4) && (z.settled || {})[z.qi];
     return `<span class="badge">${z.qi + 1} / ${z.qids.length}</span>
-      <button class="${st === 'ready' || st === 'reveal' ? 'primary' : ''}" data-act="qOpen" ${(st === 'open' || st === 'closed' || st === 'end' || last && st !== 'ready') ? 'disabled' : ''}>${z.qi < 0 ? '첫 문제' : '다음 문제'}</button>
+      <button class="${st === 'ready' || st === 'reveal' ? 'primary' : ''}" data-act="qOpen" ${(st === 'open' || st === 'closed' || st === 'end' || st === 'bet' || last && st !== 'ready') ? 'disabled' : ''}>${m4 ? (z.qi < 0 ? '1라운드 베팅' : '다음 라운드 베팅') : (z.qi < 0 ? '첫 문제' : '다음 문제')}</button>
+      ${m4 ? `<button class="${st === 'bet' ? 'primary' : ''}" data-act="qShow" ${st !== 'bet' ? 'disabled' : ''}>🎲 문제 공개</button>` : ''}
       <button data-act="qClose" ${st !== 'open' ? 'disabled' : ''}>마감</button>
-      <button class="${st === 'closed' ? 'gold' : ''}" data-act="qReveal" ${(st !== 'open' && st !== 'closed') ? 'disabled' : ''}>정답 공개</button>
-      <button class="mini" data-act="qReopen" ${(st !== 'closed' && st !== 'reveal') || (z.key === 'mm1' && (z.settled || {})[z.qi]) ? 'disabled' : ''}>↺ 다시 열기</button>
-      ${z.key !== 'mm1' ? `<button class="${last && st === 'reveal' ? 'gold' : ''}" data-act="qEnd" ${(st === 'end' || z.qi < 0) ? 'disabled' : ''}>결과 정산</button>` : ''}
+      <button class="${st === 'closed' ? 'gold' : ''}" data-act="qReveal" ${(st !== 'open' && st !== 'closed') ? 'disabled' : ''}>${m4 ? '정답 공개 · 정산' : '정답 공개'}</button>
+      <button class="mini" data-act="qReopen" ${(st !== 'closed' && st !== 'reveal') || settledNow ? 'disabled' : ''}>↺ 다시 열기</button>
+      ${z.key !== 'mm1' ? `<button class="${last && st === 'reveal' ? 'gold' : ''}" data-act="qEnd" ${(st === 'end' || z.qi < 0 || st === 'bet') ? 'disabled' : ''}>${m4 ? '결과 보기' : '결과 정산'}</button>` : ''}
       ${z.key === 'sideB' && st === 'end' ? `<button class="primary" data-act="qUnend">↩ 정산 취소 · 이어서 풀기</button>` : ''}`;
   }
 
